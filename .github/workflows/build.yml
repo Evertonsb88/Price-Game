@@ -1,0 +1,43 @@
+name: Compilar APK Mercadinho do Pietro
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build_apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Configurar Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Criar projeto Flutter e instalar Flame
+        run: |
+          flutter create mercadinho_pietro --org com.pietro --platforms android
+          cd mercadinho_pietro
+          flutter pub add flame
+          cp ../main.dart lib/main.dart
+          sed -i 's/android:label="mercadinho_pietro"/android:label="Mercadinho do Pietro"/g' android/app/src/main/AndroidManifest.xml
+
+      - name: Compilar APK de lançamento
+        working-directory: mercadinho_pietro
+        run: flutter build apk --release
+
+      - name: Disponibilizar APK para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mercadinho-do-Pietro-APK
+          path: mercadinho_pietro/build/app/outputs/flutter-apk/app-release.apk
