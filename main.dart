@@ -85,8 +85,8 @@ class MercadinhoFlameGame extends FlameGame {
   Vector2 moveDir = Vector2.zero();
   final double _speed = 190;
   bool _facingLeft = false;
-  double _jumpTimer = 0;
-  double _baseY = 0;
+  double _jumpTimer = 0.0;
+  double _baseY = 0.0;
 
   PositionComponent? get _activePlayer => _playerAnim ?? _playerFallback;
 
@@ -168,16 +168,15 @@ class MercadinhoFlameGame extends FlameGame {
     if (player == null) return;
 
     // Animação de pulo ao acertar uma venda
-    if (_jumpTimer > 0) {
-      _jumpTimer = max(0, _jumpTimer - dt);
-      final jumpOffset = sin((_jumpTimer / 0.5) * pi) * 26;
+    if (_jumpTimer > 0.0) {
+      _jumpTimer = max(0.0, _jumpTimer - dt);
+      final jumpOffset = sin((_jumpTimer / 0.5) * pi) * 26.0;
       player.position.y = (_baseY - jumpOffset).clamp(size.y * 0.60, size.y * 0.96);
     }
 
     if (moveDir.isZero()) {
       if (_playerAnim != null) {
         _playerAnim!.playing = false;
-        _playerAnim!.animationTicker?.setToLast();
         _playerAnim!.animationTicker?.reset();
       }
       return;
@@ -257,7 +256,7 @@ class _GameScreenState extends State<GameScreen> {
     } catch (_) {}
 
     try {
-      await FlameAudio.bgm.initialize();
+      FlameAudio.bgm.initialize();
       if (_somAtivo) {
         await FlameAudio.bgm.play('musica.mp3', volume: 0.25);
       }
@@ -583,4 +582,5 @@ class _GameScreenState extends State<GameScreen> {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          'Troco montado: R
+                          'Troco montado: R\$ $trocoMontado',
+                          st
