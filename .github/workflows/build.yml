@@ -24,15 +24,16 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Criar projeto Flutter, copiar assets e instalar Flame
+      - name: Criar projeto Flutter, copiar assets e instalar pacotes
         run: |
           flutter create mercadinho_pietro --org com.pietro --platforms android
           cd mercadinho_pietro
-          flutter pub add flame
+          flutter pub add flame flame_audio flutter_tts
           cp ../main.dart lib/main.dart
-          mkdir -p assets/images
-          cp -r ../assets/images/* assets/images/
-          python3 -c 'p="pubspec.yaml"; t=open(p).read().replace("uses-material-design: true", "uses-material-design: true\n  assets:\n    - assets/images/"); open(p,"w").write(t)'
+          mkdir -p assets/images assets/audio
+          cp -r ../assets/images/* assets/images/ || true
+          cp -r ../assets/audio/* assets/audio/ || true
+          python3 -c 'p="pubspec.yaml"; t=open(p).read().replace("uses-material-design: true", "uses-material-design: true\n  assets:\n    - assets/images/\n    - assets/audio/"); open(p,"w").write(t)'
           sed -i 's/android:label="mercadinho_pietro"/android:label="Mercadinho do Pietro"/g' android/app/src/main/AndroidManifest.xml
 
       - name: Compilar APK de lançamento
@@ -44,3 +45,4 @@ jobs:
         with:
           name: Mercadinho-do-Pietro-APK
           path: mercadinho_pietro/build/app/outputs/flutter-apk/app-release.apk
+          
