@@ -75,77 +75,333 @@ class CustomerOrder {
 }
 
 // ==========================================
-// MOTOR FLAME: CENÁRIO + SPRITE SHEET ANIMADO
+// PERSONAGEM ARTICULADO 2.5D (FLAME)
+// ==========================================
+class ArticulatedPietro extends PositionComponent {
+  double _time = 0.0;
+  double _walkPhase = 0.0;
+  double _jumpTimer = 0.0;
+  bool isWalking = false;
+  bool facingLeft = false;
+
+  ArticulatedPietro({super.position})
+      : super(size: Vector2(90, 175), anchor: Anchor.bottomCenter);
+
+  void celebrate() {
+    _jumpTimer = 0.65;
+  }
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    _time += dt;
+    if (isWalking) {
+      _walkPhase += dt * 11.0;
+    } else {
+      _walkPhase = 0.0;
+    }
+    if (_jumpTimer > 0.0) {
+      _jumpTimer = max(0.0, _jumpTimer - dt);
+    }
+  }
+
+  @override
+  void render(Canvas canvas) {
+    super.render(canvas);
+
+    final cx = size.x / 2;
+    final bottomY = size.y;
+    final celebrating = _jumpTimer > 0.0;
+    final jumpOffset = celebrating ? sin((_jumpTimer / 0.65) * pi) * 28.0 : 0.0;
+    final breath = sin(_time * 3.2) * 1.8;
+    final walkBob = isWalking ? (sin(_walkPhase * 2).abs() * 3.5) : 0.0;
+
+    // Sombra no chão (diminui ao pular)
+    final shadowScale = 1.0 - (jumpOffset / 90.0);
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(cx, bottomY - 4),
+        width: 58 * shadowScale,
+        height: 14 * shadowScale,
+      ),
+      Paint()..color = const Color(0x55000000),
+    );
+
+    canvas.save();
+    canvas.translate(cx, bottomY - jumpOffset - walkBob);
+    if (facingLeft) {
+      canvas.scale(-1, 1);
+    }
+
+    final legSwing = isWalking ? sin(_walkPhase) * 0.42 : 0.0;
+    final armSwing = celebrating ? -2.3 : (isWalking ? -sin(_walkPhase) * 0.45 : 0.08);
+    final armSwingBack = celebrating ? -2.3 : (isWalking ? sin(_walkPhase) * 0.45 : -0.08);
+
+    // 1. Perna traseira
+    _drawLeg(canvas, offsetX: -10, angle: -legSwing, isBack: true);
+
+    // 2. Braço traseiro
+    _drawArm(canvas, offsetX: -20, offsetY: -104 + breath, angle: armSwingBack, isBack: true);
+
+    // 3. Perna frontal
+    _drawLeg(canvas, offsetX: 10, angle: legSwing, isBack: false);
+
+    // 4. Tronco (camisa vermelha + avental preto com carrinho)
+    _drawTorso(canvas, breath);
+
+    // 5. Cabeça (pele, barba, cabelo, olhos que piscam, sorriso)
+    _drawHead(canvas, breath, celebrating);
+
+    // 6. Braço frontal
+    _drawArm(canvas, offsetX: 20, offsetY: -104 + breath, angle: armSwing, isBack: false);
+
+    canvas.restore();
+  }
+
+  void _drawLeg(Canvas canvas, {required double offsetX, required double angle, required bool isBack}) {
+    canvas.save();
+    canvas.translate(offsetX, -58);
+    canvas.rotate(angle);
+
+    final jeansColor = isBack ? const Color(0xFF1565C0) : const Color(0xFF1E88E5);
+    final outline = Paint()
+      ..color = const Color(0xFF1A1A1A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4;
+
+    // Calça jeans
+    final legRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-9, 0, 18, 44),
+      const Radius.circular(8),
+    );
+    canvas.drawRRect(legRect, Paint()..color = jeansColor);
+    canvas.drawRRect(legRect, outline);
+
+    // Tênis preto com sola branca
+    final shoeRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-9, 40, 24, 13),
+      const Radius.circular(6),
+    );
+    canvas.drawRRect(shoeRect, Paint()..color = const Color(0xFF212121));
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(const Rect.fromLTWH(-9, 49, 24, 4), const Radius.circular(3)),
+      Paint()..color = Colors.white,
+    );
+    canvas.drawRRect(shoeRect, outline);
+
+    canvas.restore();
+  }
+
+  void _drawArm(
+    Canvas canvas, {
+    required double offsetX,
+    required double offsetY,
+    required double angle,
+    required bool isBack,
+  }) {
+    canvas.save();
+    canvas.translate(offsetX, offsetY);
+    canvas.rotate(angle);
+
+    final outline = Paint()
+      ..color = const Color(0xFF1A1A1A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2;
+
+    // Manga vermelha
+    final sleeve = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-8, -4, 16, 20),
+      const Radius.circular(7),
+    );
+    canvas.drawRRect(
+      sleeve,
+      Paint()..color = isBack ? const Color(0xFFC62828) : const Color(0xFFE53935),
+    );
+    canvas.drawRRect(sleeve, outline);
+
+    // Antebraço e mão
+    final skinColor = isBack ? const Color(0xFFE0A980) : const Color(0xFFF3BC92);
+    final forearm = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-6, 13, 12, 26),
+      const Radius.circular(6),
+    );
+    canvas.drawRRect(forearm, Paint()..color = skinColor);
+    canvas.drawRRect(forearm, outline);
+
+    canvas.drawCircle(const Offset(0, 41), 6.5, Paint()..color = skinColor);
+    canvas.drawCircle(const Offset(0, 41), 6.5, outline);
+
+    canvas.restore();
+  }
+
+  void _drawTorso(Canvas canvas, double breath) {
+    final outline = Paint()
+      ..color = const Color(0xFF1A1A1A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5;
+
+    // Camisa vermelha com degradê 2.5D
+    final shirtRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(-23, -112 + breath, 46, 58),
+      const Radius.circular(14),
+    );
+    final shirtGrad = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFFEF5350), Color(0xFFB71C1C)],
+      ).createShader(shirtRect.outerRect);
+    canvas.drawRRect(shirtRect, shirtGrad);
+    canvas.drawRRect(shirtRect, outline);
+
+    // Alças do avental
+    final strapPaint = Paint()
+      ..color = const Color(0xFF263238)
+      ..strokeWidth = 4.5;
+    canvas.drawLine(Offset(-12, -110 + breath), Offset(-12, -96 + breath), strapPaint);
+    canvas.drawLine(Offset(12, -110 + breath), Offset(12, -96 + breath), strapPaint);
+
+    // Avental preto
+    final apronRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(-18, -98 + breath, 36, 48),
+      const Radius.circular(8),
+    );
+    final apronGrad = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFF37474F), Color(0xFF1C2529)],
+      ).createShader(apronRect.outerRect);
+    canvas.drawRRect(apronRect, apronGrad);
+    canvas.drawRRect(apronRect, outline);
+
+    // Ícone de carrinho branco no peito do avental
+    final cartPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8;
+    canvas.drawRect(Rect.fromLTWH(-7, -86 + breath, 14, 9), cartPaint);
+    canvas.drawCircle(Offset(-4, -74 + breath), 2, Paint()..color = Colors.white);
+    canvas.drawCircle(Offset(4, -74 + breath), 2, Paint()..color = Colors.white);
+  }
+
+  void _drawHead(Canvas canvas, double breath, bool celebrating) {
+    final headY = -138 + breath;
+    final outline = Paint()
+      ..color = const Color(0xFF1A1A1A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4;
+
+    // Pescoço
+    canvas.drawRect(Rect.fromLTWH(-7, -119 + breath, 14, 10), Paint()..color = const Color(0xFFE0A980));
+
+    // Orelhas
+    canvas.drawCircle(Offset(-22, headY + 2), 6, Paint()..color = const Color(0xFFF3BC92));
+    canvas.drawCircle(Offset(22, headY + 2), 6, Paint()..color = const Color(0xFFF3BC92));
+
+    // Rosto com degradê 2.5D
+    final headRect = Rect.fromCenter(center: Offset(0, headY), width: 44, height: 48);
+    final skinGrad = Paint()
+      ..shader = const RadialGradient(
+        center: Alignment(-0.25, -0.3),
+        radius: 0.9,
+        colors: [Color(0xFFFFD4B2), Color(0xFFE6A97E)],
+      ).createShader(headRect);
+    canvas.drawOval(headRect, skinGrad);
+    canvas.drawOval(headRect, outline);
+
+    // Barba estilizada
+    final beardPath = Path()
+      ..moveTo(-19, headY + 4)
+      ..quadraticBezierTo(-18, headY + 24, 0, headY + 25)
+      ..quadraticBezierTo(18, headY + 24, 19, headY + 4)
+      ..quadraticBezierTo(10, headY + 15, 0, headY + 15)
+      ..quadraticBezierTo(-10, headY + 15, -19, headY + 4);
+    canvas.drawPath(beardPath, Paint()..color = const Color(0xFF211A17));
+
+    // Cabelo escuro com topete
+    final hairPath = Path()
+      ..moveTo(-22, headY - 4)
+      ..quadraticBezierTo(-24, headY - 28, -4, headY - 27)
+      ..quadraticBezierTo(16, headY - 31, 22, headY - 12)
+      ..quadraticBezierTo(23, headY - 4, 19, headY - 2)
+      ..quadraticBezierTo(14, headY - 14, 0, headY - 14)
+      ..quadraticBezierTo(-14, headY - 14, -22, headY - 4);
+    canvas.drawPath(hairPath, Paint()..color = const Color(0xFF1C1614));
+
+    // Olhos (piscam a cada ~3.5 segundos)
+    final isBlinking = (_time % 3.5) > 3.38;
+    if (isBlinking) {
+      final blinkPaint = Paint()
+        ..color = const Color(0xFF1C1614)
+        ..strokeWidth = 2.4;
+      canvas.drawLine(Offset(-11, headY - 2), Offset(-4, headY - 2), blinkPaint);
+      canvas.drawLine(Offset(4, headY - 2), Offset(11, headY - 2), blinkPaint);
+    } else {
+      canvas.drawCircle(Offset(-8, headY - 2), 3.2, Paint()..color = const Color(0xFF1C1614));
+      canvas.drawCircle(Offset(8, headY - 2), 3.2, Paint()..color = const Color(0xFF1C1614));
+      canvas.drawCircle(Offset(-9, headY - 3), 1.1, Paint()..color = Colors.white);
+      canvas.drawCircle(Offset(7, headY - 3), 1.1, Paint()..color = Colors.white);
+    }
+
+    // Sobrancelhas
+    final browPaint = Paint()
+      ..color = const Color(0xFF1C1614)
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(-12, headY - 8), Offset(-4, headY - 9), browPaint);
+    canvas.drawLine(Offset(4, headY - 9), Offset(12, headY - 8), browPaint);
+
+    // Sorriso
+    final smileRect = Rect.fromCenter(
+      center: Offset(0, headY + 9),
+      width: celebrating ? 18 : 15,
+      height: celebrating ? 11 : 8,
+    );
+    canvas.drawArc(smileRect, 0, pi, true, Paint()..color = Colors.white);
+    canvas.drawArc(
+      smileRect,
+      0,
+      pi,
+      false,
+      Paint()
+        ..color = const Color(0xFF5D4037)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8,
+    );
+  }
+}
+
+// ==========================================
+// MOTOR FLAME: CENÁRIO + PERSONAGEM
 // ==========================================
 class MercadinhoFlameGame extends FlameGame {
   SpriteComponent? _bg;
-  SpriteAnimationComponent? _playerAnim;
-  SpriteComponent? _playerFallback;
+  late ArticulatedPietro _player;
 
   Vector2 moveDir = Vector2.zero();
-  final double _speed = 190;
-  bool _facingLeft = false;
-  double _jumpTimer = 0.0;
-  double _baseY = 0.0;
-
-  PositionComponent? get _activePlayer => _playerAnim ?? _playerFallback;
+  final double _speed = 195;
 
   @override
   Future<void> onLoad() async {
     await super.onLoad();
 
-    final bgSprite = await loadSprite('fundo.png');
-    _bg = SpriteComponent(
-      sprite: bgSprite,
-      size: size,
-      position: Vector2.zero(),
-    );
-    add(_bg!);
-
-    _baseY = size.y * 0.92;
-
-    // Tenta carregar o Sprite Sheet (4 quadros horizontais)
     try {
-      final sheetImage = await images.load('personagem_sheet.png');
-      final frameWidth = sheetImage.width / 4;
-      final frameHeight = sheetImage.height.toDouble();
-      final ratio = frameWidth / frameHeight;
-      final playerHeight = size.y * 0.56;
+      final bgSprite = await loadSprite('fundo.png');
+      _bg = SpriteComponent(
+        sprite: bgSprite,
+        size: size,
+        position: Vector2.zero(),
+      );
+      add(_bg!);
+    } catch (_) {}
 
-      final anim = SpriteAnimation.fromFrameData(
-        sheetImage,
-        SpriteAnimationData.sequenced(
-          amount: 4,
-          stepTime: 0.14,
-          textureSize: Vector2(frameWidth, frameHeight),
-        ),
-      );
-
-      _playerAnim = SpriteAnimationComponent(
-        animation: anim,
-        size: Vector2(playerHeight * ratio, playerHeight),
-        anchor: Anchor.bottomCenter,
-        position: Vector2(size.x * 0.24, _baseY),
-        playing: false,
-      );
-      add(_playerAnim!);
-    } catch (_) {
-      // Fallback caso personagem_sheet.png ainda não tenha sido enviado
-      final playerSprite = await loadSprite('personagem.png');
-      final playerHeight = size.y * 0.56;
-      final ratio = playerSprite.srcSize.x / playerSprite.srcSize.y;
-      _playerFallback = SpriteComponent(
-        sprite: playerSprite,
-        size: Vector2(playerHeight * ratio, playerHeight),
-        anchor: Anchor.bottomCenter,
-        position: Vector2(size.x * 0.24, _baseY),
-      );
-      add(_playerFallback!);
-    }
+    _player = ArticulatedPietro(position: Vector2(size.x * 0.24, size.y * 0.93));
+    add(_player);
   }
 
   void celebrateJump() {
-    _jumpTimer = 0.5;
+    _player.celebrate();
   }
 
   @override
@@ -154,49 +410,29 @@ class MercadinhoFlameGame extends FlameGame {
     if (_bg != null) {
       _bg!.size = size;
     }
-    final player = _activePlayer;
-    if (player != null) {
-      player.position.x = player.position.x.clamp(size.x * 0.12, size.x * 0.88);
-      player.position.y = player.position.y.clamp(size.y * 0.72, size.y * 0.96);
+    if (isLoaded) {
+      _player.position.x = _player.position.x.clamp(size.x * 0.12, size.x * 0.88);
+      _player.position.y = _player.position.y.clamp(size.y * 0.74, size.y * 0.96);
     }
   }
 
   @override
   void update(double dt) {
     super.update(dt);
-    final player = _activePlayer;
-    if (player == null) return;
-
-    // Animação de pulo ao acertar uma venda
-    if (_jumpTimer > 0.0) {
-      _jumpTimer = max(0.0, _jumpTimer - dt);
-      final jumpOffset = sin((_jumpTimer / 0.5) * pi) * 26.0;
-      player.position.y = (_baseY - jumpOffset).clamp(size.y * 0.60, size.y * 0.96);
-    }
-
     if (moveDir.isZero()) {
-      if (_playerAnim != null) {
-        _playerAnim!.playing = false;
-        _playerAnim!.animationTicker?.reset();
-      }
+      _player.isWalking = false;
       return;
     }
 
-    if (_playerAnim != null) {
-      _playerAnim!.playing = true;
-    }
+    _player.isWalking = true;
+    _player.position += moveDir * _speed * dt;
+    _player.position.x = _player.position.x.clamp(size.x * 0.12, size.x * 0.88);
+    _player.position.y = _player.position.y.clamp(size.y * 0.74, size.y * 0.96);
 
-    player.position += moveDir * _speed * dt;
-    player.position.x = player.position.x.clamp(size.x * 0.12, size.x * 0.88);
-    player.position.y = player.position.y.clamp(size.y * 0.72, size.y * 0.96);
-    _baseY = player.position.y;
-
-    if (moveDir.x < 0 && !_facingLeft) {
-      _facingLeft = true;
-      player.flipHorizontally();
-    } else if (moveDir.x > 0 && _facingLeft) {
-      _facingLeft = false;
-      player.flipHorizontally();
+    if (moveDir.x < 0) {
+      _player.facingLeft = true;
+    } else if (moveDir.x > 0) {
+      _player.facingLeft = false;
     }
   }
 }
@@ -260,9 +496,7 @@ class _GameScreenState extends State<GameScreen> {
       if (_somAtivo) {
         await FlameAudio.bgm.play('musica.mp3', volume: 0.25);
       }
-    } catch (_) {
-      // Se musica.mp3 não existir ainda, o jogo segue normalmente
-    }
+    } catch (_) {}
 
     _falar('Bem-vindo ao Mercadinho do Pietro! Vamos atender os clientes?');
   }
@@ -306,9 +540,6 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
-  // ==========================================
-  // MODAL: COMPRAR MERCADORIA E DEFINIR LUCRO
-  // ==========================================
   void _openBuyModal() {
     int selectedIndex = 0;
     int targetProfit = 2 + _rng.nextInt(5);
@@ -351,10 +582,9 @@ class _GameScreenState extends State<GameScreen> {
                         runSpacing: 6,
                         children: List.generate(_products.length, (i) {
                           final p = _products[i];
-                          final selected = i == selectedIndex;
                           return ChoiceChip(
                             label: Text('${p.emoji} ${p.name} (${p.stock})'),
-                            selected: selected,
+                            selected: i == selectedIndex,
                             onSelected: (_) {
                               setModalState(() {
                                 selectedIndex = i;
@@ -448,14 +678,14 @@ class _GameScreenState extends State<GameScreen> {
                       });
                       _flameGame.celebrateJump();
                       Navigator.pop(ctx);
-                      _falar('Acertou! ${prod.name} agora custa $expectedPrice reais na prateleira!');
+                      _falar('Acertou! ${prod.name} agora custa $expectedPrice reais!');
                       _showToast('Estoque reposto! ${prod.name} agora custa R\$ $expectedPrice.');
                     } else {
                       setModalState(() {
                         isError = true;
                         msg = 'Quase! Some R\$ ${prod.cost} + R\$ $targetProfit.';
                       });
-                      _falar('Quase lá! Quanto é ${prod.cost} mais $targetProfit? Tente de novo!');
+                      _falar('Quase lá! Quanto é ${prod.cost} mais $targetProfit?');
                     }
                   },
                   child: const Text('Confirmar Compra (+3 un.)'),
@@ -468,14 +698,11 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
-  // ==========================================
-  // MODAL: INTERAGIR NO CAIXA (DINHEIRO, PIX, CARTÃO)
-  // ==========================================
   void _openCashierModal() {
     final available = _products.where((p) => p.stock > 0).toList();
     if (available.isEmpty) {
       _falar('As prateleiras estão vazias! Clique em Comprar para repor o estoque.');
-      _showToast('Sem estoque! Clique em Comprar para repor as prateleiras.');
+      _showToast('Sem estoque! Clique em Comprar para repor.');
       return;
     }
 
@@ -573,8 +800,6 @@ class _GameScreenState extends State<GameScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
-
-                      // DINHEIRO
                       if (order.paymentMethod == PaymentMethod.dinheiro) ...[
                         Text(
                           '💵 DINHEIRO — Total: R\$ ${order.total} | Recebido: R\$ ${order.paidAmount}',
@@ -629,8 +854,6 @@ class _GameScreenState extends State<GameScreen> {
                           ],
                         ),
                       ],
-
-                      // PIX
                       if (order.paymentMethod == PaymentMethod.pix) ...[
                         const Text(
                           '📱 PAGAMENTO VIA PIX',
@@ -673,7 +896,7 @@ class _GameScreenState extends State<GameScreen> {
                                     );
                                   });
                                   _falar(
-                                    'Boa observação! O cliente corrigiu e agora enviou ${order.total} reais. Pode confirmar!',
+                                    'Boa observação! O cliente corrigiu e enviou ${order.total} reais. Pode confirmar!',
                                   );
                                 } else {
                                   setModalState(() {
@@ -706,8 +929,6 @@ class _GameScreenState extends State<GameScreen> {
                           ],
                         ),
                       ],
-
-                      // CARTÃO
                       if (order.paymentMethod == PaymentMethod.cartao) ...[
                         const Text(
                           '💳 CARTÃO DE CRÉDITO — Digite o total na maquininha:',
@@ -771,7 +992,7 @@ class _GameScreenState extends State<GameScreen> {
                                         'Valor incorreto! Multiplique ${order.quantity} x R\$ ${prod.sellPrice}.';
                                   });
                                   _falar(
-                                    'Valor incorreto na maquininha! Quanto é ${order.quantity} vezes ${prod.sellPrice}?',
+                                    'Valor incorreto! Quanto é ${order.quantity} vezes ${prod.sellPrice}?',
                                   );
                                 }
                               },
@@ -829,12 +1050,7 @@ class _GameScreenState extends State<GameScreen> {
     return Scaffold(
       body: Stack(
         children: [
-          // 1. CENÁRIO + PERSONAGEM ANIMADO NO MOTOR FLAME
-          Positioned.fill(
-            child: GameWidget(game: _flameGame),
-          ),
-
-          // 2. BARRA SUPERIOR (AVATAR, NÍVEL, MOEDAS, DIAMANTES, SOM, PAUSA)
+          Positioned.fill(child: GameWidget(game: _flameGame)),
           Positioned(
             top: 10,
             left: 12,
@@ -842,7 +1058,6 @@ class _GameScreenState extends State<GameScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                // Avatar + Nível
                 Row(
                   children: [
                     Container(
@@ -854,12 +1069,8 @@ class _GameScreenState extends State<GameScreen> {
                         border: Border.all(color: Colors.white, width: 3),
                         boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 4)],
                       ),
-                      child: ClipOval(
-                        child: Image.asset(
-                          'assets/images/personagem.png',
-                          fit: BoxFit.cover,
-                          alignment: Alignment.topCenter,
-                        ),
+                      child: const ClipOval(
+                        child: CustomPaint(painter: _PietroAvatarPainter()),
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -899,8 +1110,6 @@ class _GameScreenState extends State<GameScreen> {
                     ),
                   ],
                 ),
-
-                // Moedas e Diamantes
                 Row(
                   children: [
                     _currencyPill('🪙', '$_moedas'),
@@ -908,8 +1117,6 @@ class _GameScreenState extends State<GameScreen> {
                     _currencyPill('💎', '$_diamantes'),
                   ],
                 ),
-
-                // Botões Som e Pausa
                 Row(
                   children: [
                     _topSquareBtn(
@@ -926,8 +1133,6 @@ class _GameScreenState extends State<GameScreen> {
               ],
             ),
           ),
-
-          // 3. QUADRO DE OBJETIVOS (ESQUERDA)
           Positioned(
             top: 74,
             left: 12,
@@ -964,15 +1169,7 @@ class _GameScreenState extends State<GameScreen> {
               ),
             ),
           ),
-
-          // 4. D-PAD AZUL (CANTO INFERIOR ESQUERDO)
-          Positioned(
-            bottom: 14,
-            left: 18,
-            child: _buildDpad(),
-          ),
-
-          // 5. BOTÕES COMPRAR E INTERAGIR (CANTO INFERIOR DIREITO)
+          Positioned(bottom: 14, left: 18, child: _buildDpad()),
           Positioned(
             bottom: 14,
             right: 18,
@@ -1013,11 +1210,7 @@ class _GameScreenState extends State<GameScreen> {
           const SizedBox(width: 6),
           Text(
             value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-              fontSize: 15,
-            ),
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
           ),
         ],
       ),
@@ -1051,10 +1244,7 @@ class _GameScreenState extends State<GameScreen> {
         ),
         const SizedBox(width: 6),
         Expanded(
-          child: Text(
-            text,
-            style: const TextStyle(color: Colors.white, fontSize: 11, height: 1.2),
-          ),
+          child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 11, height: 1.2)),
         ),
       ],
     );
@@ -1095,10 +1285,7 @@ class _GameScreenState extends State<GameScreen> {
               Container(
                 width: 22,
                 height: 22,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Color(0xFF0D47A1),
-                ),
+                decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF0D47A1)),
               ),
               dirBtn(Icons.arrow_right, Vector2(1, 0)),
             ],
@@ -1141,15 +1328,49 @@ class _GameScreenState extends State<GameScreen> {
             ),
             child: Text(
               label,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 12,
-              ),
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
             ),
           ),
         ],
       ),
     );
   }
+}
+
+class _PietroAvatarPainter extends CustomPainter {
+  const _PietroAvatarPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height * 0.56;
+    canvas.drawCircle(Offset(cx, cy + 20), 18, Paint()..color = const Color(0xFFE53935));
+    canvas.drawCircle(Offset(cx, cy), 15, Paint()..color = const Color(0xFFF3BC92));
+    canvas.drawArc(
+      Rect.fromCenter(center: Offset(cx, cy - 3), width: 31, height: 24),
+      pi,
+      pi,
+      true,
+      Paint()..color = const Color(0xFF1C1614),
+    );
+    canvas.drawArc(
+      Rect.fromCenter(center: Offset(cx, cy + 5), width: 26, height: 18),
+      0,
+      pi,
+      true,
+      Paint()..color = const Color(0xFF211A17),
+    );
+    canvas.drawCircle(Offset(cx - 5, cy - 1), 2, Paint()..color = const Color(0xFF1C1614));
+    canvas.drawCircle(Offset(cx + 5, cy - 1), 2, Paint()..color = const Color(0xFF1C1614));
+    canvas.drawArc(
+      Rect.fromCenter(center: Offset(cx, cy + 5), width: 10, height: 6),
+      0,
+      pi,
+      true,
+      Paint()..color = Colors.white,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
