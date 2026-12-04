@@ -5,6 +5,7 @@ import 'package:flame_audio/flame_audio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -14,6 +15,20 @@ void main() async {
   ]);
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   runApp(const MercadinhoApp());
+}
+
+String fmtMoney(int cents) {
+  final neg = cents < 0 ? '-' : '';
+  final abs = cents.abs();
+  return '${neg}R\$ ${abs ~/ 100},${(abs % 100).toString().padLeft(2, '0')}';
+}
+
+String speakMoney(int cents) {
+  final r = cents ~/ 100;
+  final c = cents % 100;
+  if (c == 0) return '$r reais';
+  if (r == 0) return '$c centavos';
+  return '$r reais e $c centavos';
 }
 
 class MercadinhoApp extends StatelessWidget {
@@ -35,47 +50,72 @@ class MercadinhoApp extends StatelessWidget {
 }
 
 // ==========================================
-// MODELOS DO JOGO
+// MODELOS DO JOGO (VALORES EM CENTAVOS)
 // ==========================================
 class Product {
+  final String id;
   final String name;
   final String emoji;
-  final int cost;
-  int sellPrice;
+  final int costCents;
+  int sellCents;
   int stock;
+  final bool isHortifruti;
+  bool unlocked;
+  final int unlockPriceCents;
 
   Product({
+    required this.id,
     required this.name,
     required this.emoji,
-    required this.cost,
-    required this.sellPrice,
+    required this.costCents,
+    required this.sellCents,
     required this.stock,
+    this.isHortifruti = false,
+    this.unlocked = true,
+    this.unlockPriceCents = 0,
   });
 }
 
-enum PaymentMethod { dinheiro, pix, cartao }
+enum PaymentMethod { dinheiro, pix, cartao, dividido, parcelado }
+
+class OrderItem {
+  final Product product;
+  final int qty;
+  OrderItem(this.product, this.qty);
+  int get subtotal => product.sellCents * qty;
+}
 
 class CustomerOrder {
   final String customerName;
-  final Product product;
-  final int quantity;
-  final PaymentMethod paymentMethod;
-  final int paidAmount;
+  final bool isVip;
+  final List<OrderItem> items;
+  final int discountCents;
+  final String discountLabel;
+  final PaymentMethod method;
+  final int paidCashCents;
+  final int installments;
 
   CustomerOrder({
     required this.customerName,
-    required this.product,
-    required this.quantity,
-    required this.paymentMethod,
-    required this.paidAmount,
+    required this.isVip,
+    required this.items,
+    required this.discountCents,
+    required this.discountLabel,
+    required this.method,
+    required this.paidCashCents,
+    this.installments = 1,
   });
 
-  int get total => product.sellPrice * quantity;
-  int get expectedChange => paidAmount - total;
+  int get rawTotal => items.fold(0, (s, i) => s + i.subtotal);
+  int get total => max(100, rawTotal - discountCents);
+  int get totalCost => items.fold(0, (s, i) => s + (i.product.costCents * i.qty));
+  int get expectedChange => paidCashCents - total;
+  int get splitRemaining => total - paidCashCents;
+  int get installmentValue => total ~/ installments;
 }
 
 // ==========================================
-// PERSONAGEM ARTICULADO 2.5D (FLAME)
+// PERSONAGEM ARTICULADO 2.5D (PIETRO)
 // ==========================================
 class ArticulatedPietro extends PositionComponent {
   double _time = 0.0;
@@ -84,31 +124,27 @@ class ArticulatedPietro extends PositionComponent {
   bool isWalking = false;
   bool facingLeft = false;
 
+  Color shirtColor = const Color(0xFFE53935);
+  bool hasCap = false;
+  bool hasGlasses = false;
+  bool goldApron = false;
+
   ArticulatedPietro({super.position})
       : super(size: Vector2(90, 175), anchor: Anchor.bottomCenter);
 
-  void celebrate() {
-    _jumpTimer = 0.65;
-  }
+  void celebrate() => _jumpTimer = 0.65;
 
   @override
   void update(double dt) {
     super.update(dt);
     _time += dt;
-    if (isWalking) {
-      _walkPhase += dt * 11.0;
-    } else {
-      _walkPhase = 0.0;
-    }
-    if (_jumpTimer > 0.0) {
-      _jumpTimer = max(0.0, _jumpTimer - dt);
-    }
+    _walkPhase = isWalking ? _walkPhase + dt * 11.0 : 0.0;
+    if (_jumpTimer > 0.0) _jumpTimer = max(0.0, _jumpTimer - dt);
   }
 
   @override
   void render(Canvas canvas) {
     super.render(canvas);
-
     final cx = size.x / 2;
     final bottomY = size.y;
     final celebrating = _jumpTimer > 0.0;
@@ -116,7 +152,6 @@ class ArticulatedPietro extends PositionComponent {
     final breath = sin(_time * 3.2) * 1.8;
     final walkBob = isWalking ? (sin(_walkPhase * 2).abs() * 3.5) : 0.0;
 
-    // Sombra no chão (diminui ao pular)
     final shadowScale = 1.0 - (jumpOffset / 90.0);
     canvas.drawOval(
       Rect.fromCenter(
@@ -129,108 +164,61 @@ class ArticulatedPietro extends PositionComponent {
 
     canvas.save();
     canvas.translate(cx, bottomY - jumpOffset - walkBob);
-    if (facingLeft) {
-      canvas.scale(-1, 1);
-    }
+    if (facingLeft) canvas.scale(-1, 1);
 
     final legSwing = isWalking ? sin(_walkPhase) * 0.42 : 0.0;
     final armSwing = celebrating ? -2.3 : (isWalking ? -sin(_walkPhase) * 0.45 : 0.08);
     final armSwingBack = celebrating ? -2.3 : (isWalking ? sin(_walkPhase) * 0.45 : -0.08);
 
-    // 1. Perna traseira
-    _drawLeg(canvas, offsetX: -10, angle: -legSwing, isBack: true);
-
-    // 2. Braço traseiro
-    _drawArm(canvas, offsetX: -20, offsetY: -104 + breath, angle: armSwingBack, isBack: true);
-
-    // 3. Perna frontal
-    _drawLeg(canvas, offsetX: 10, angle: legSwing, isBack: false);
-
-    // 4. Tronco (camisa vermelha + avental preto com carrinho)
+    _drawLeg(canvas, -10, -legSwing, true);
+    _drawArm(canvas, -20, -104 + breath, armSwingBack, true);
+    _drawLeg(canvas, 10, legSwing, false);
     _drawTorso(canvas, breath);
-
-    // 5. Cabeça (pele, barba, cabelo, olhos que piscam, sorriso)
     _drawHead(canvas, breath, celebrating);
-
-    // 6. Braço frontal
-    _drawArm(canvas, offsetX: 20, offsetY: -104 + breath, angle: armSwing, isBack: false);
+    _drawArm(canvas, 20, -104 + breath, armSwing, false);
 
     canvas.restore();
   }
 
-  void _drawLeg(Canvas canvas, {required double offsetX, required double angle, required bool isBack}) {
+  void _drawLeg(Canvas canvas, double offsetX, double angle, bool isBack) {
     canvas.save();
     canvas.translate(offsetX, -58);
     canvas.rotate(angle);
-
-    final jeansColor = isBack ? const Color(0xFF1565C0) : const Color(0xFF1E88E5);
     final outline = Paint()
       ..color = const Color(0xFF1A1A1A)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.4;
 
-    // Calça jeans
-    final legRect = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(-9, 0, 18, 44),
-      const Radius.circular(8),
-    );
-    canvas.drawRRect(legRect, Paint()..color = jeansColor);
+    final legRect = RRect.fromRectAndRadius(const Rect.fromLTWH(-9, 0, 18, 44), const Radius.circular(8));
+    canvas.drawRRect(legRect, Paint()..color = isBack ? const Color(0xFF1565C0) : const Color(0xFF1E88E5));
     canvas.drawRRect(legRect, outline);
 
-    // Tênis preto com sola branca
-    final shoeRect = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(-9, 40, 24, 13),
-      const Radius.circular(6),
-    );
+    final shoeRect = RRect.fromRectAndRadius(const Rect.fromLTWH(-9, 40, 24, 13), const Radius.circular(6));
     canvas.drawRRect(shoeRect, Paint()..color = const Color(0xFF212121));
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(const Rect.fromLTWH(-9, 49, 24, 4), const Radius.circular(3)),
-      Paint()..color = Colors.white,
-    );
+    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-9, 49, 24, 4), const Radius.circular(3)), Paint()..color = Colors.white);
     canvas.drawRRect(shoeRect, outline);
-
     canvas.restore();
   }
 
-  void _drawArm(
-    Canvas canvas, {
-    required double offsetX,
-    required double offsetY,
-    required double angle,
-    required bool isBack,
-  }) {
+  void _drawArm(Canvas canvas, double offsetX, double offsetY, double angle, bool isBack) {
     canvas.save();
     canvas.translate(offsetX, offsetY);
     canvas.rotate(angle);
-
     final outline = Paint()
       ..color = const Color(0xFF1A1A1A)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.2;
 
-    // Manga vermelha
-    final sleeve = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(-8, -4, 16, 20),
-      const Radius.circular(7),
-    );
-    canvas.drawRRect(
-      sleeve,
-      Paint()..color = isBack ? const Color(0xFFC62828) : const Color(0xFFE53935),
-    );
+    final sleeve = RRect.fromRectAndRadius(const Rect.fromLTWH(-8, -4, 16, 20), const Radius.circular(7));
+    canvas.drawRRect(sleeve, Paint()..color = isBack ? shirtColor.withAlpha(200) : shirtColor);
     canvas.drawRRect(sleeve, outline);
 
-    // Antebraço e mão
-    final skinColor = isBack ? const Color(0xFFE0A980) : const Color(0xFFF3BC92);
-    final forearm = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(-6, 13, 12, 26),
-      const Radius.circular(6),
-    );
-    canvas.drawRRect(forearm, Paint()..color = skinColor);
+    final skin = isBack ? const Color(0xFFE0A980) : const Color(0xFFF3BC92);
+    final forearm = RRect.fromRectAndRadius(const Rect.fromLTWH(-6, 13, 12, 26), const Radius.circular(6));
+    canvas.drawRRect(forearm, Paint()..color = skin);
     canvas.drawRRect(forearm, outline);
-
-    canvas.drawCircle(const Offset(0, 41), 6.5, Paint()..color = skinColor);
+    canvas.drawCircle(const Offset(0, 41), 6.5, Paint()..color = skin);
     canvas.drawCircle(const Offset(0, 41), 6.5, outline);
-
     canvas.restore();
   }
 
@@ -240,77 +228,45 @@ class ArticulatedPietro extends PositionComponent {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.5;
 
-    // Camisa vermelha com degradê 2.5D
-    final shirtRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(-23, -112 + breath, 46, 58),
-      const Radius.circular(14),
-    );
-    final shirtGrad = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color(0xFFEF5350), Color(0xFFB71C1C)],
-      ).createShader(shirtRect.outerRect);
-    canvas.drawRRect(shirtRect, shirtGrad);
+    final shirtRect = RRect.fromRectAndRadius(Rect.fromLTWH(-23, -112 + breath, 46, 58), const Radius.circular(14));
+    canvas.drawRRect(shirtRect, Paint()..color = shirtColor);
     canvas.drawRRect(shirtRect, outline);
 
-    // Alças do avental
-    final strapPaint = Paint()
-      ..color = const Color(0xFF263238)
-      ..strokeWidth = 4.5;
+    final apronTop = goldApron ? const Color(0xFFFFD54F) : const Color(0xFF37474F);
+    final apronBot = goldApron ? const Color(0xFFFF8F00) : const Color(0xFF1C2529);
+    final strapPaint = Paint()..color = apronBot..strokeWidth = 4.5;
     canvas.drawLine(Offset(-12, -110 + breath), Offset(-12, -96 + breath), strapPaint);
     canvas.drawLine(Offset(12, -110 + breath), Offset(12, -96 + breath), strapPaint);
 
-    // Avental preto
-    final apronRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(-18, -98 + breath, 36, 48),
-      const Radius.circular(8),
-    );
+    final apronRect = RRect.fromRectAndRadius(Rect.fromLTWH(-18, -98 + breath, 36, 48), const Radius.circular(8));
     final apronGrad = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Color(0xFF37474F), Color(0xFF1C2529)],
-      ).createShader(apronRect.outerRect);
+      ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [apronTop, apronBot])
+          .createShader(apronRect.outerRect);
     canvas.drawRRect(apronRect, apronGrad);
     canvas.drawRRect(apronRect, outline);
 
-    // Ícone de carrinho branco no peito do avental
-    final cartPaint = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8;
+    final iconColor = goldApron ? const Color(0xFF4E342E) : Colors.white;
+    final cartPaint = Paint()..color = iconColor..style = PaintingStyle.stroke..strokeWidth = 1.8;
     canvas.drawRect(Rect.fromLTWH(-7, -86 + breath, 14, 9), cartPaint);
-    canvas.drawCircle(Offset(-4, -74 + breath), 2, Paint()..color = Colors.white);
-    canvas.drawCircle(Offset(4, -74 + breath), 2, Paint()..color = Colors.white);
+    canvas.drawCircle(Offset(-4, -74 + breath), 2, Paint()..color = iconColor);
+    canvas.drawCircle(Offset(4, -74 + breath), 2, Paint()..color = iconColor);
   }
 
   void _drawHead(Canvas canvas, double breath, bool celebrating) {
     final headY = -138 + breath;
-    final outline = Paint()
-      ..color = const Color(0xFF1A1A1A)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.4;
+    final outline = Paint()..color = const Color(0xFF1A1A1A)..style = PaintingStyle.stroke..strokeWidth = 2.4;
 
-    // Pescoço
     canvas.drawRect(Rect.fromLTWH(-7, -119 + breath, 14, 10), Paint()..color = const Color(0xFFE0A980));
-
-    // Orelhas
     canvas.drawCircle(Offset(-22, headY + 2), 6, Paint()..color = const Color(0xFFF3BC92));
     canvas.drawCircle(Offset(22, headY + 2), 6, Paint()..color = const Color(0xFFF3BC92));
 
-    // Rosto com degradê 2.5D
     final headRect = Rect.fromCenter(center: Offset(0, headY), width: 44, height: 48);
     final skinGrad = Paint()
-      ..shader = const RadialGradient(
-        center: Alignment(-0.25, -0.3),
-        radius: 0.9,
-        colors: [Color(0xFFFFD4B2), Color(0xFFE6A97E)],
-      ).createShader(headRect);
+      ..shader = const RadialGradient(center: Alignment(-0.25, -0.3), radius: 0.9, colors: [Color(0xFFFFD4B2), Color(0xFFE6A97E)])
+          .createShader(headRect);
     canvas.drawOval(headRect, skinGrad);
     canvas.drawOval(headRect, outline);
 
-    // Barba estilizada
     final beardPath = Path()
       ..moveTo(-19, headY + 4)
       ..quadraticBezierTo(-18, headY + 24, 0, headY + 25)
@@ -319,22 +275,23 @@ class ArticulatedPietro extends PositionComponent {
       ..quadraticBezierTo(-10, headY + 15, -19, headY + 4);
     canvas.drawPath(beardPath, Paint()..color = const Color(0xFF211A17));
 
-    // Cabelo escuro com topete
-    final hairPath = Path()
-      ..moveTo(-22, headY - 4)
-      ..quadraticBezierTo(-24, headY - 28, -4, headY - 27)
-      ..quadraticBezierTo(16, headY - 31, 22, headY - 12)
-      ..quadraticBezierTo(23, headY - 4, 19, headY - 2)
-      ..quadraticBezierTo(14, headY - 14, 0, headY - 14)
-      ..quadraticBezierTo(-14, headY - 14, -22, headY - 4);
-    canvas.drawPath(hairPath, Paint()..color = const Color(0xFF1C1614));
+    if (hasCap) {
+      canvas.drawArc(Rect.fromCenter(center: Offset(0, headY - 8), width: 48, height: 36), pi, pi, true, Paint()..color = const Color(0xFF1565C0));
+      canvas.drawRect(Rect.fromLTWH(-10, headY - 11, 36, 7), Paint()..color = const Color(0xFF0D47A1));
+    } else {
+      final hairPath = Path()
+        ..moveTo(-22, headY - 4)
+        ..quadraticBezierTo(-24, headY - 28, -4, headY - 27)
+        ..quadraticBezierTo(16, headY - 31, 22, headY - 12)
+        ..quadraticBezierTo(23, headY - 4, 19, headY - 2)
+        ..quadraticBezierTo(14, headY - 14, 0, headY - 14)
+        ..quadraticBezierTo(-14, headY - 14, -22, headY - 4);
+      canvas.drawPath(hairPath, Paint()..color = const Color(0xFF1C1614));
+    }
 
-    // Olhos (piscam a cada ~3.5 segundos)
     final isBlinking = (_time % 3.5) > 3.38;
     if (isBlinking) {
-      final blinkPaint = Paint()
-        ..color = const Color(0xFF1C1614)
-        ..strokeWidth = 2.4;
+      final blinkPaint = Paint()..color = const Color(0xFF1C1614)..strokeWidth = 2.4;
       canvas.drawLine(Offset(-11, headY - 2), Offset(-4, headY - 2), blinkPaint);
       canvas.drawLine(Offset(4, headY - 2), Offset(11, headY - 2), blinkPaint);
     } else {
@@ -344,81 +301,198 @@ class ArticulatedPietro extends PositionComponent {
       canvas.drawCircle(Offset(7, headY - 3), 1.1, Paint()..color = Colors.white);
     }
 
-    // Sobrancelhas
-    final browPaint = Paint()
-      ..color = const Color(0xFF1C1614)
-      ..strokeWidth = 2.5
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(Offset(-12, headY - 8), Offset(-4, headY - 9), browPaint);
-    canvas.drawLine(Offset(4, headY - 9), Offset(12, headY - 8), browPaint);
+    if (hasGlasses) {
+      final gPaint = Paint()..color = const Color(0xFF111111)..style = PaintingStyle.stroke..strokeWidth = 2.4;
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(-16, headY - 8, 13, 10), const Radius.circular(3)), gPaint);
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(3, headY - 8, 13, 10), const Radius.circular(3)), gPaint);
+      canvas.drawLine(Offset(-3, headY - 3), Offset(3, headY - 3), gPaint);
+    }
 
-    // Sorriso
-    final smileRect = Rect.fromCenter(
-      center: Offset(0, headY + 9),
-      width: celebrating ? 18 : 15,
-      height: celebrating ? 11 : 8,
-    );
+    final smileRect = Rect.fromCenter(center: Offset(0, headY + 9), width: celebrating ? 18 : 15, height: celebrating ? 11 : 8);
     canvas.drawArc(smileRect, 0, pi, true, Paint()..color = Colors.white);
-    canvas.drawArc(
-      smileRect,
-      0,
-      pi,
-      false,
-      Paint()
-        ..color = const Color(0xFF5D4037)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.8,
-    );
+    canvas.drawArc(smileRect, 0, pi, false, Paint()..color = const Color(0xFF5D4037)..style = PaintingStyle.stroke..strokeWidth = 1.8);
   }
 }
 
 // ==========================================
-// MOTOR FLAME: CENÁRIO + PERSONAGEM
+// CLIENTE ANIMADO NO CENÁRIO
+// ==========================================
+class ArticulatedCustomer extends PositionComponent {
+  double _time = 0.0;
+  double targetX = 0.0;
+  bool leaving = false;
+  bool isVip = false;
+  Color shirtColor = const Color(0xFF7E57C2);
+
+  ArticulatedCustomer({super.position})
+      : super(size: Vector2(76, 150), anchor: Anchor.bottomCenter);
+
+  void spawn({required double startX, required double counterX, required Color color, required bool vip}) {
+    position.x = startX;
+    targetX = counterX;
+    shirtColor = color;
+    isVip = vip;
+    leaving = false;
+  }
+
+  void leave() => leaving = true;
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    _time += dt;
+    if (!leaving) {
+      if ((position.x - targetX).abs() > 4) {
+        position.x += (targetX > position.x ? 1 : -1) * 140 * dt;
+      }
+    } else {
+      position.x += 210 * dt;
+    }
+  }
+
+  @override
+  void render(Canvas canvas) {
+    super.render(canvas);
+    final cx = size.x / 2;
+    final bottomY = size.y;
+    final moving = leaving || (position.x - targetX).abs() > 4;
+    final bob = moving ? sin(_time * 12).abs() * 4.0 : sin(_time * 3) * 1.5;
+
+    canvas.drawOval(Rect.fromCenter(center: Offset(cx, bottomY - 4), width: 46, height: 12), Paint()..color = const Color(0x44000000));
+    canvas.save();
+    canvas.translate(cx, bottomY - bob);
+
+    // Pernas
+    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-13, -46, 11, 40), const Radius.circular(5)), Paint()..color = const Color(0xFF37474F));
+    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(2, -46, 11, 40), const Radius.circular(5)), Paint()..color = const Color(0xFF455A64));
+
+    // Camisa
+    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-18, -94, 36, 52), const Radius.circular(12)), Paint()..color = shirtColor);
+
+    // Cabeça
+    canvas.drawCircle(const Offset(0, -112), 18, Paint()..color = const Color(0xFFFFCC99));
+    canvas.drawArc(Rect.fromCenter(center: const Offset(0, -116), width: 36, height: 26), pi, pi, true, Paint()..color = const Color(0xFF5D4037));
+    canvas.drawCircle(const Offset(-6, -112), 2.5, Paint()..color = Colors.black87);
+    canvas.drawCircle(const Offset(6, -112), 2.5, Paint()..color = Colors.black87);
+
+    // Coroa VIP ou balãozinho de espera
+    if (isVip) {
+      final crown = Path()
+        ..moveTo(-12, -132)
+        ..lineTo(-10, -144)
+        ..lineTo(-3, -136)
+        ..lineTo(0, -146)
+        ..lineTo(3, -136)
+        ..lineTo(10, -144)
+        ..lineTo(12, -132)
+        ..close();
+      canvas.drawPath(crown, Paint()..color = const Color(0xFFFFD54F));
+    } else if (!moving) {
+      canvas.drawCircle(const Offset(0, -146), 11, Paint()..color = Colors.white);
+      canvas.drawCircle(const Offset(0, -146), 6, Paint()..color = const Color(0xFF43A047));
+    }
+
+    canvas.restore();
+  }
+}
+
+class _CoinParticle {
+  double x, y, vx, vy, life;
+  _CoinParticle(this.x, this.y, this.vx, this.vy, this.life);
+}
+
+// ==========================================
+// MOTOR FLAME: CENÁRIO + ZONAS + PARTÍCULAS
 // ==========================================
 class MercadinhoFlameGame extends FlameGame {
   SpriteComponent? _bg;
   late ArticulatedPietro _player;
+  late ArticulatedCustomer _customer;
+  final List<_CoinParticle> _coins = [];
+  final Random _rng = Random();
 
   Vector2 moveDir = Vector2.zero();
-  final double _speed = 195;
+  final double _speed = 200;
+  final ValueChanged<String> onZoneChanged;
+  String _lastZone = 'Caixa';
+
+  MercadinhoFlameGame({required this.onZoneChanged});
 
   @override
   Future<void> onLoad() async {
     await super.onLoad();
-
     try {
       final bgSprite = await loadSprite('fundo.png');
-      _bg = SpriteComponent(
-        sprite: bgSprite,
-        size: size,
-        position: Vector2.zero(),
-      );
+      _bg = SpriteComponent(sprite: bgSprite, size: size, position: Vector2.zero());
       add(_bg!);
     } catch (_) {}
 
-    _player = ArticulatedPietro(position: Vector2(size.x * 0.24, size.y * 0.93));
+    _customer = ArticulatedCustomer(position: Vector2(size.x + 80, size.y * 0.86));
+    add(_customer);
+
+    _player = ArticulatedPietro(position: Vector2(size.x * 0.45, size.y * 0.93));
     add(_player);
+
+    summonCustomer(false);
   }
 
-  void celebrateJump() {
+  void applyLook({required Color shirt, required bool cap, required bool glasses, required bool goldApron}) {
+    if (!isLoaded) return;
+    _player.shirtColor = shirt;
+    _player.hasCap = cap;
+    _player.hasGlasses = glasses;
+    _player.goldApron = goldApron;
+  }
+
+  void summonCustomer(bool vip) {
+    if (!isLoaded) return;
+    final colors = [const Color(0xFF7E57C2), const Color(0xFF26A69A), const Color(0xFFEC407A), const Color(0xFFFFA726)];
+    _customer.spawn(
+      startX: size.x + 70,
+      counterX: size.x * 0.60,
+      color: colors[_rng.nextInt(colors.length)],
+      vip: vip,
+    );
+  }
+
+  void celebrateSale({bool coinShower = false}) {
     _player.celebrate();
+    _customer.leave();
+    final count = coinShower ? 24 : 10;
+    for (int i = 0; i < count; i++) {
+      _coins.add(_CoinParticle(
+        _player.position.x + (_rng.nextDouble() * 120 - 60),
+        _player.position.y - 100,
+        _rng.nextDouble() * 140 - 70,
+        -120 - _rng.nextDouble() * 100,
+        1.1,
+      ));
+    }
   }
 
   @override
   void onGameResize(Vector2 size) {
     super.onGameResize(size);
-    if (_bg != null) {
-      _bg!.size = size;
-    }
+    if (_bg != null) _bg!.size = size;
     if (isLoaded) {
       _player.position.x = _player.position.x.clamp(size.x * 0.12, size.x * 0.88);
       _player.position.y = _player.position.y.clamp(size.y * 0.74, size.y * 0.96);
+      _customer.position.y = size.y * 0.86;
     }
   }
 
   @override
   void update(double dt) {
     super.update(dt);
+
+    for (final c in _coins) {
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.vy += 260 * dt;
+      c.life -= dt;
+    }
+    _coins.removeWhere((c) => c.life <= 0);
+
     if (moveDir.isZero()) {
       _player.isWalking = false;
       return;
@@ -429,16 +503,30 @@ class MercadinhoFlameGame extends FlameGame {
     _player.position.x = _player.position.x.clamp(size.x * 0.12, size.x * 0.88);
     _player.position.y = _player.position.y.clamp(size.y * 0.74, size.y * 0.96);
 
-    if (moveDir.x < 0) {
-      _player.facingLeft = true;
-    } else if (moveDir.x > 0) {
-      _player.facingLeft = false;
+    if (moveDir.x < 0) _player.facingLeft = true;
+    if (moveDir.x > 0) _player.facingLeft = false;
+
+    final ratioX = _player.position.x / max(1, size.x);
+    final zone = ratioX < 0.34 ? 'Prateleira' : (ratioX > 0.68 ? 'Balança' : 'Caixa');
+    if (zone != _lastZone) {
+      _lastZone = zone;
+      onZoneChanged(zone);
+    }
+  }
+
+  @override
+  void render(Canvas canvas) {
+    super.render(canvas);
+    for (final c in _coins) {
+      final a = (c.life.clamp(0.0, 1.0) * 255).toInt();
+      canvas.drawCircle(Offset(c.x, c.y), 7, Paint()..color = const Color(0xFFFFD54F).withAlpha(a));
+      canvas.drawCircle(Offset(c.x, c.y), 4, Paint()..color = const Color(0xFFFF8F00).withAlpha(a));
     }
   }
 }
 
 // ==========================================
-// TELA PRINCIPAL + VOZ PT-BR + MÚSICA + HUD
+// TELA PRINCIPAL + TODAS AS DINÂMICAS
 // ==========================================
 class GameScreen extends StatefulWidget {
   const GameScreen({super.key});
@@ -448,40 +536,117 @@ class GameScreen extends StatefulWidget {
 }
 
 class _GameScreenState extends State<GameScreen> {
-  final MercadinhoFlameGame _flameGame = MercadinhoFlameGame();
+  late MercadinhoFlameGame _flameGame;
   final FlutterTts _tts = FlutterTts();
   final Random _rng = Random();
 
   int _nivel = 1;
   double _xp = 0.2;
-  int _moedas = 250;
+  int _moedasCents = 25000; // R$ 250,00
   int _diamantes = 10;
   int _clientesAtendidos = 0;
-  int _faturamento = 0;
+  int _clientesDia = 0;
+  int _faturamentoDiaCents = 0;
+  int _custoDiaCents = 0;
+  int _faturamentoTotalCents = 0;
+  int _combo = 0;
+  int _dia = 1;
   bool _pausado = false;
   bool _somAtivo = true;
+  String _zonaAtual = 'Caixa';
+
+  // Personalização do Pietro
+  int _shirtIndex = 0;
+  bool _hasCap = false;
+  bool _hasGlasses = false;
+  bool _goldApron = false;
+
+  final List<Color> _shirtColors = [
+    const Color(0xFFE53935),
+    const Color(0xFF1E88E5),
+    const Color(0xFF43A047),
+    const Color(0xFF8E24AA),
+  ];
 
   late List<Product> _products;
-
-  final List<String> _customerNames = [
-    'Dona Maria',
-    'Seu João',
-    'Lucas',
-    'Ana Clara',
-    'Tia Bia',
-  ];
+  final List<String> _customerNames = ['Dona Maria', 'Seu João', 'Lucas', 'Ana Clara', 'Tia Bia', 'Sr. Carlos'];
 
   @override
   void initState() {
     super.initState();
+    _flameGame = MercadinhoFlameGame(
+      onZoneChanged: (z) {
+        if (mounted) setState(() => _zonaAtual = z);
+      },
+    );
     _products = [
-      Product(name: 'Café', emoji: '☕', cost: 8, sellPrice: 12, stock: 5),
-      Product(name: 'Açúcar', emoji: '🧂', cost: 5, sellPrice: 8, stock: 5),
-      Product(name: 'Arroz', emoji: '🍚', cost: 15, sellPrice: 22, stock: 5),
-      Product(name: 'Leite', emoji: '🥛', cost: 4, sellPrice: 7, stock: 5),
-      Product(name: 'Maçã', emoji: '🍎', cost: 3, sellPrice: 5, stock: 5),
+      Product(id: 'cafe', name: 'Café', emoji: '☕', costCents: 650, sellCents: 1000, stock: 6),
+      Product(id: 'acucar', name: 'Açúcar', emoji: '🧂', costCents: 400, sellCents: 650, stock: 6),
+      Product(id: 'arroz', name: 'Arroz', emoji: '🍚', costCents: 1200, sellCents: 1800, stock: 6),
+      Product(id: 'leite', name: 'Leite', emoji: '🥛', costCents: 350, sellCents: 550, stock: 6),
+      Product(id: 'maca', name: 'Maçã (kg)', emoji: '🍎', costCents: 400, sellCents: 800, stock: 6, isHortifruti: true),
+      Product(id: 'banana', name: 'Banana (kg)', emoji: '🍌', costCents: 300, sellCents: 600, stock: 6, isHortifruti: true),
+      Product(id: 'sorvete', name: 'Sorvete', emoji: '🍦', costCents: 700, sellCents: 1200, stock: 4, unlocked: false, unlockPriceCents: 15000),
+      Product(id: 'bolo', name: 'Bolo', emoji: '🎂', costCents: 1500, sellCents: 2400, stock: 4, unlocked: false, unlockPriceCents: 25000),
     ];
+    _loadProgress();
     _initAudioAndVoice();
+  }
+
+  Future<void> _loadProgress() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      setState(() {
+        _nivel = prefs.getInt('nivel') ?? 1;
+        _xp = prefs.getDouble('xp') ?? 0.2;
+        _moedasCents = prefs.getInt('moedasCents') ?? 25000;
+        _diamantes = prefs.getInt('diamantes') ?? 10;
+        _clientesAtendidos = prefs.getInt('clientes') ?? 0;
+        _faturamentoTotalCents = prefs.getInt('faturamento') ?? 0;
+        _dia = prefs.getInt('dia') ?? 1;
+        _shirtIndex = prefs.getInt('shirtIndex') ?? 0;
+        _hasCap = prefs.getBool('hasCap') ?? false;
+        _hasGlasses = prefs.getBool('hasGlasses') ?? false;
+        _goldApron = prefs.getBool('goldApron') ?? false;
+        for (final p in _products) {
+          p.stock = prefs.getInt('stock_${p.id}') ?? p.stock;
+          p.sellCents = prefs.getInt('sell_${p.id}') ?? p.sellCents;
+          p.unlocked = prefs.getBool('unlock_${p.id}') ?? p.unlocked;
+        }
+      });
+      _syncPietroLook();
+    } catch (_) {}
+  }
+
+  Future<void> _saveProgress() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('nivel', _nivel);
+      await prefs.setDouble('xp', _xp);
+      await prefs.setInt('moedasCents', _moedasCents);
+      await prefs.setInt('diamantes', _diamantes);
+      await prefs.setInt('clientes', _clientesAtendidos);
+      await prefs.setInt('faturamento', _faturamentoTotalCents);
+      await prefs.setInt('dia', _dia);
+      await prefs.setInt('shirtIndex', _shirtIndex);
+      await prefs.setBool('hasCap', _hasCap);
+      await prefs.setBool('hasGlasses', _hasGlasses);
+      await prefs.setBool('goldApron', _goldApron);
+      for (final p in _products) {
+        await prefs.setInt('stock_${p.id}', p.stock);
+        await prefs.setInt('sell_${p.id}', p.sellCents);
+        await prefs.setBool('unlock_${p.id}', p.unlocked);
+      }
+    } catch (_) {}
+  }
+
+  void _syncPietroLook() {
+    _flameGame.applyLook(
+      shirt: _shirtColors[_shirtIndex % _shirtColors.length],
+      cap: _hasCap,
+      glasses: _hasGlasses,
+      goldApron: _goldApron,
+    );
   }
 
   Future<void> _initAudioAndVoice() async {
@@ -490,15 +655,11 @@ class _GameScreenState extends State<GameScreen> {
       await _tts.setSpeechRate(0.5);
       await _tts.setPitch(1.05);
     } catch (_) {}
-
     try {
       FlameAudio.bgm.initialize();
-      if (_somAtivo) {
-        await FlameAudio.bgm.play('musica.mp3', volume: 0.25);
-      }
+      if (_somAtivo) await FlameAudio.bgm.play('musica.mp3', volume: 0.22);
     } catch (_) {}
-
-    _falar('Bem-vindo ao Mercadinho do Pietro! Vamos atender os clientes?');
+    _falar('Bem-vindo ao Mercadinho do Pietro! Ande até o caixa, a prateleira ou a balança!');
   }
 
   Future<void> _falar(String texto) async {
@@ -531,500 +692,774 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   void _addXp(double amount) {
-    _xp += amount;
-    if (_xp >= 1.0) {
+    final mult = _combo >= 3 ? 2.0 : 1.0;
+    _xp += amount * mult;
+    while (_xp >= 1.0) {
       _xp -= 1.0;
       _nivel++;
       _diamantes += 2;
-      _falar('Parabéns! Você subiu para o nível $_nivel!');
+      _falar('Parabéns! Você subiu para o nível $_nivel e ganhou 2 diamantes!');
+    }
+    _saveProgress();
+  }
+
+  void _onInteractPressed() {
+    if (_zonaAtual == 'Prateleira') {
+      _openBuyAndSupplierModal();
+    } else if (_zonaAtual == 'Balança') {
+      _openHortifrutiScaleModal();
+    } else {
+      _openCashierModal();
     }
   }
 
-  void _openBuyModal() {
-    int selectedIndex = 0;
-    int targetProfit = 2 + _rng.nextInt(5);
-    int chosenSellPrice = _products[0].cost;
-    String msg = 'Escolha o produto, some Custo + Lucro e reponha o estoque!';
+  // ==========================================
+  // 1. BALANÇA DO HORTIFRUTI (FRAÇÕES: 0,5 kg / 2 kg)
+  // ==========================================
+  void _openHortifrutiScaleModal() {
+    final fruits = _products.where((p) => p.isHortifruti && p.unlocked).toList();
+    final prod = fruits[_rng.nextInt(fruits.length)];
+    final isHalf = _rng.nextBool();
+    final weightLabel = isHalf ? 'meio quilo (0,5 kg)' : '2 quilos (2 kg)';
+    final expectedCents = isHalf ? (prod.sellCents ~/ 2) : (prod.sellCents * 2);
+    int typedCents = 0;
+    bool showHint = false;
+    String feedback = 'O cliente quer $weightLabel de ${prod.emoji} ${prod.name}. O quilo custa ${fmtMoney(prod.sellCents)}.';
     bool isError = false;
 
-    final firstProd = _products[0];
-    _falar(
-      'Chegou ${firstProd.name}! Custou ${firstProd.cost} reais. Se queremos $targetProfit reais de lucro, por quanto vamos vender?',
-    );
+    _falar('Na balança! O quilo de ${prod.name} custa ${speakMoney(prod.sellCents)}. Quanto custa $weightLabel?');
 
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final prod = _products[selectedIndex];
-            final expectedPrice = prod.cost + targetProfit;
-
-            return AlertDialog(
-              backgroundColor: const Color(0xFFFFF8E1),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: const BorderSide(color: Color(0xFF1976D2), width: 3),
-              ),
-              title: const Text(
-                '🛒 Comprar Estoque & Precificar',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-              ),
-              content: SizedBox(
-                width: 460,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: List.generate(_products.length, (i) {
-                          final p = _products[i];
-                          return ChoiceChip(
-                            label: Text('${p.emoji} ${p.name} (${p.stock})'),
-                            selected: i == selectedIndex,
-                            onSelected: (_) {
-                              setModalState(() {
-                                selectedIndex = i;
-                                targetProfit = 2 + _rng.nextInt(5);
-                                chosenSellPrice = p.cost;
-                                isError = false;
-                                msg =
-                                    '${p.name} custa R\$ ${p.cost}. Queremos R\$ $targetProfit de lucro.';
-                              });
-                              _falar(
-                                '${p.name} custou ${p.cost} reais. Com $targetProfit reais de lucro, qual deve ser o preço de venda?',
-                              );
-                            },
-                          );
-                        }),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setM) => AlertDialog(
+          backgroundColor: const Color(0xFFFFF8E1),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Colors.green, width: 3)),
+          title: const Text('⚖️ Balança do Hortifruti', style: TextStyle(fontWeight: FontWeight.bold)),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _feedbackBox(feedback, isError),
+                  if (showHint)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        isHalf ? '💡 Dica: Meio quilo é a metade de ${fmtMoney(prod.sellCents)}!' : '💡 Dica: 2 quilos é ${fmtMoney(prod.sellCents)} + ${fmtMoney(prod.sellCents)}!',
+                        style: const TextStyle(color: Colors.indigo, fontWeight: FontWeight.bold),
                       ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: isError ? Colors.red.shade50 : Colors.green.shade50,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          msg,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: isError ? Colors.red.shade900 : Colors.green.shade900,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          _miniBox('Custo', 'R\$ ${prod.cost}', Colors.blueGrey),
-                          const Text('+', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                          _miniBox('Lucro', 'R\$ $targetProfit', Colors.green),
-                          const Text('=', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                          _miniBox('Venda', 'R\$ $chosenSellPrice', Colors.deepOrange),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          ElevatedButton(
-                            onPressed: () => setModalState(() {
-                              if (chosenSellPrice > 0) chosenSellPrice--;
-                            }),
-                            child: const Text('- R\$ 1'),
-                          ),
-                          const SizedBox(width: 12),
-                          ElevatedButton(
-                            onPressed: () => setModalState(() => chosenSellPrice++),
-                            child: const Text('+ R\$ 1'),
-                          ),
-                          const SizedBox(width: 12),
-                          ElevatedButton(
-                            onPressed: () => setModalState(() => chosenSellPrice += 5),
-                            child: const Text('+ R\$ 5'),
-                          ),
-                        ],
-                      ),
-                    ],
+                    ),
+                  const SizedBox(height: 10),
+                  Text('Etiqueta da balança: ${fmtMoney(typedCents)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.deepOrange)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.center,
+                    children: [50, 100, 200, 500].map((v) => ElevatedButton(
+                      onPressed: () => setM(() => typedCents += v),
+                      child: Text('+ ${fmtMoney(v)}'),
+                    )).toList(),
                   ),
-                ),
+                ],
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Fechar'),
-                ),
-                FilledButton(
-                  onPressed: () {
-                    if (_moedas < prod.cost) {
-                      setModalState(() {
-                        isError = true;
-                        msg = 'Moedas insuficientes para comprar ${prod.name}!';
-                      });
-                      _falar('Ops! Você não tem moedas suficientes para comprar ${prod.name}.');
-                      return;
-                    }
-                    if (chosenSellPrice == expectedPrice) {
-                      setState(() {
-                        _moedas -= prod.cost;
-                        prod.stock += 3;
-                        prod.sellPrice = expectedPrice;
-                        _addXp(0.15);
-                      });
-                      _flameGame.celebrateJump();
-                      Navigator.pop(ctx);
-                      _falar('Acertou! ${prod.name} agora custa $expectedPrice reais!');
-                      _showToast('Estoque reposto! ${prod.name} agora custa R\$ $expectedPrice.');
-                    } else {
-                      setModalState(() {
-                        isError = true;
-                        msg = 'Quase! Some R\$ ${prod.cost} + R\$ $targetProfit.';
-                      });
-                      _falar('Quase lá! Quanto é ${prod.cost} mais $targetProfit?');
-                    }
-                  },
-                  child: const Text('Confirmar Compra (+3 un.)'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => setM(() => showHint = !showHint), child: const Text('💡 Dica')),
+            TextButton(onPressed: () => setM(() => typedCents = 0), child: const Text('Limpar')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Sair')),
+            FilledButton(
+              onPressed: () {
+                if (typedCents == expectedCents) {
+                  setState(() {
+                    _moedasCents += expectedCents;
+                    _faturamentoTotalCents += expectedCents;
+                    _faturamentoDiaCents += expectedCents;
+                    _combo++;
+                    _addXp(0.2);
+                  });
+                  _flameGame.celebrateSale(coinShower: _combo >= 3);
+                  Navigator.pop(ctx);
+                  _falar('Pesagem perfeita! Você acertou ${speakMoney(expectedCents)}!');
+                  _showToast('Balança certa! +${fmtMoney(expectedCents)}');
+                } else {
+                  setM(() {
+                    _combo = 0;
+                    isError = true;
+                    feedback = 'Ops! Confira o preço do quilo (${fmtMoney(prod.sellCents)}) para $weightLabel.';
+                  });
+                  _falar('Ops! Tente calcular de novo quanto dá $weightLabel.');
+                }
+              },
+              child: const Text('Imprimir Etiqueta'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
+  // ==========================================
+  // 2. COMPARAR FORNECEDORES + PRECIFICAR + UPGRADES
+  // ==========================================
+  void _openBuyAndSupplierModal() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFFFFF8E1),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Color(0xFF1976D2), width: 3)),
+        title: const Text('🛒 Central do Mercadinho', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: SizedBox(
+          width: 440,
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            alignment: WrapAlignment.center,
+            children: [
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _openSupplierComparisonModal();
+                },
+                icon: const Icon(Icons.local_shipping),
+                label: const Text('Comparar Fornecedores'),
+              ),
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _openPricingModal();
+                },
+                icon: const Icon(Icons.sell),
+                label: const Text('Precificar & Repor'),
+              ),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: Colors.purple),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _openUpgradesModal();
+                },
+                icon: const Icon(Icons.auto_awesome),
+                label: const Text('Upgrades & Visual'),
+              ),
+            ],
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fechar'))],
+      ),
+    );
+  }
+
+  void _openSupplierComparisonModal() {
+    final unlocked = _products.where((p) => p.unlocked).toList();
+    final prod = unlocked[_rng.nextInt(unlocked.length)];
+    final packQty = 4;
+    final cheapUnit = prod.costCents;
+    final expUnit = prod.costCents + 150;
+    final aIsCheaper = _rng.nextBool();
+    final priceA = aIsCheaper ? cheapUnit * packQty : expUnit;
+    final qtyA = aIsCheaper ? packQty : 1;
+    final priceB = aIsCheaper ? expUnit : cheapUnit * packQty;
+    final qtyB = aIsCheaper ? 1 : packQty;
+
+    _falar('Dois fornecedores trouxeram ${prod.name}! Qual sai mais barato por unidade?');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFFFFF8E1),
+        title: Text('🚚 Fornecedores de ${prod.emoji} ${prod.name}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Escolha a oferta mais barata por unidade para ganhar bônus!'),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      if (aIsCheaper) {
+                        setState(() {
+                          prod.stock += 4;
+                          _moedasCents = max(0, _moedasCents - priceA);
+                          _addXp(0.25);
+                        });
+                        _falar('Excelente negócio! Você economizou e ganhou 4 unidades!');
+                        _showToast('Boa escolha! +4 ${prod.name} no estoque!');
+                      } else {
+                        _falar('O outro fornecedor estava mais barato por unidade! Fique de olho na divisão.');
+                        _showToast('O outro fornecedor era mais barato por unidade!');
+                      }
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Text('Fornecedor A\n$qtyA un. por ${fmtMoney(priceA)}', textAlign: TextAlign.center),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      if (!aIsCheaper) {
+                        setState(() {
+                          prod.stock += 4;
+                          _moedasCents = max(0, _moedasCents - priceB);
+                          _addXp(0.25);
+                        });
+                        _falar('Excelente negócio! Você economizou e ganhou 4 unidades!');
+                        _showToast('Boa escolha! +4 ${prod.name} no estoque!');
+                      } else {
+                        _falar('O outro fornecedor estava mais barato por unidade! Fique de olho na divisão.');
+                        _showToast('O outro fornecedor era mais barato por unidade!');
+                      }
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Text('Fornecedor B\n$qtyB un. por ${fmtMoney(priceB)}', textAlign: TextAlign.center),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar'))],
+      ),
+    );
+  }
+
+  void _openPricingModal() {
+    final unlocked = _products.where((p) => p.unlocked).toList();
+    int idx = 0;
+    int targetProfit = (2 + _rng.nextInt(4)) * 100 + (_rng.nextBool() ? 50 : 0);
+    int chosen = unlocked[0].costCents;
+    String msg = 'Some Custo + Lucro para definir o preço na prateleira!';
+    bool isErr = false;
+
+    _falar('${unlocked[0].name} custou ${speakMoney(unlocked[0].costCents)}. Com ${speakMoney(targetProfit)} de lucro, por quanto vamos vender?');
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setM) {
+          final prod = unlocked[idx];
+          final expected = prod.costCents + targetProfit;
+          return AlertDialog(
+            backgroundColor: const Color(0xFFFFF8E1),
+            title: const Text('🏷️ Precificar & Repor Estoque'),
+            content: SizedBox(
+              width: 470,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      children: List.generate(unlocked.length, (i) => ChoiceChip(
+                        label: Text('${unlocked[i].emoji} ${unlocked[i].name} (${unlocked[i].stock})'),
+                        selected: i == idx,
+                        onSelected: (_) => setM(() {
+                          idx = i;
+                          targetProfit = (2 + _rng.nextInt(4)) * 100 + (_rng.nextBool() ? 50 : 0);
+                          chosen = unlocked[i].costCents;
+                          isErr = false;
+                        }),
+                      )),
+                    ),
+                    const SizedBox(height: 8),
+                    _feedbackBox(msg, isErr),
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        _miniBox('Custo', fmtMoney(prod.costCents), Colors.blueGrey),
+                        const Text('+', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                        _miniBox('Lucro', fmtMoney(targetProfit), Colors.green),
+                        const Text('=', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                        _miniBox('Venda', fmtMoney(chosen), Colors.deepOrange),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      children: [-100, -50, 50, 100, 500].map((v) => ElevatedButton(
+                        onPressed: () => setM(() => chosen = max(0, chosen + v)),
+                        child: Text(v > 0 ? '+${fmtMoney(v)}' : fmtMoney(v)),
+                      )).toList(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fechar')),
+              FilledButton(
+                onPressed: () {
+                  if (chosen == expected) {
+                    setState(() {
+                      prod.sellCents = expected;
+                      prod.stock += 4;
+                      _moedasCents = max(0, _moedasCents - prod.costCents);
+                      _addXp(0.15);
+                    });
+                    _flameGame.celebrateSale();
+                    Navigator.pop(ctx);
+                    _falar('Acertou! ${prod.name} agora custa ${speakMoney(expected)}!');
+                    _showToast('Preço atualizado: ${fmtMoney(expected)} (+4 un.)');
+                  } else {
+                    setM(() {
+                      isErr = true;
+                      msg = 'Quase! Some ${fmtMoney(prod.costCents)} + ${fmtMoney(targetProfit)}.';
+                    });
+                    _falar('Quase lá! Tente somar os reais e os centavos novamente.');
+                  }
+                },
+                child: const Text('Confirmar (+4 un.)'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _openUpgradesModal() {
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setM) => AlertDialog(
+          backgroundColor: const Color(0xFFFFF8E1),
+          title: const Text('✨ Loja de Upgrades & Visual'),
+          content: SizedBox(
+            width: 470,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('👕 Visual do Pietro (Diamantes 💎)', style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ElevatedButton(
+                        onPressed: () {
+                          setState(() => _shirtIndex = (_shirtIndex + 1) % _shirtColors.length);
+                          _syncPietroLook();
+                          _saveProgress();
+                          setM(() {});
+                        },
+                        child: const Text('Trocar Cor da Camisa (Grátis)'),
+                      ),
+                      ElevatedButton(
+                        onPressed: _hasCap || _diamantes < 3 ? null : () {
+                          setState(() { _diamantes -= 3; _hasCap = true; });
+                          _syncPietroLook();
+                          _saveProgress();
+                          setM(() {});
+                        },
+                        child: Text(_hasCap ? '🧢 Boné (Equipado)' : '🧢 Boné (3 💎)'),
+                      ),
+                      ElevatedButton(
+                        onPressed: _hasGlasses || _diamantes < 4 ? null : () {
+                          setState(() { _diamantes -= 4; _hasGlasses = true; });
+                          _syncPietroLook();
+                          _saveProgress();
+                          setM(() {});
+                        },
+                        child: Text(_hasGlasses ? '🕶️ Óculos (Equipado)' : '🕶️ Óculos (4 💎)'),
+                      ),
+                      ElevatedButton(
+                        onPressed: _goldApron || _diamantes < 6 ? null : () {
+                          setState(() { _diamantes -= 6; _goldApron = true; });
+                          _syncPietroLook();
+                          _saveProgress();
+                          setM(() {});
+                        },
+                        child: Text(_goldApron ? '🌟 Avental Dourado' : '🌟 Avental Ouro (6 💎)'),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 20),
+                  const Text('📦 Desbloquear Novos Produtos (Moedas 🪙)', style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: _products.where((p) => !p.unlocked).map((p) => ElevatedButton(
+                      onPressed: _moedasCents < p.unlockPriceCents ? null : () {
+                        setState(() {
+                          _moedasCents -= p.unlockPriceCents;
+                          p.unlocked = true;
+                          p.stock = 5;
+                        });
+                        _saveProgress();
+                        setM(() {});
+                        _falar('Novo produto desbloqueado: ${p.name}!');
+                      },
+                      child: Text('${p.emoji} ${p.name} (${fmtMoney(p.unlockPriceCents)})'),
+                    )).toList(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fechar'))],
+        ),
+      ),
+    );
+  }
+
+  // ==========================================
+  // 3. CAIXA COMPLETO (CARRINHO MISTO, CENTAVOS, DESCONTO, PIX, DIVIDIDO, PARCELADO)
+  // ==========================================
   void _openCashierModal() {
-    final available = _products.where((p) => p.stock > 0).toList();
+    final available = _products.where((p) => p.unlocked && p.stock > 0).toList();
     if (available.isEmpty) {
-      _falar('As prateleiras estão vazias! Clique em Comprar para repor o estoque.');
-      _showToast('Sem estoque! Clique em Comprar para repor.');
+      _falar('Sem estoque! Vá até a prateleira ou clique em Comprar.');
+      _showToast('Sem estoque! Clique em Comprar.');
       return;
     }
 
-    final prod = available[_rng.nextInt(available.length)];
-    final qty = 1 + _rng.nextInt(min(3, prod.stock));
-    final total = prod.sellPrice * qty;
-    final method = PaymentMethod.values[_rng.nextInt(3)];
+    final isVip = _rng.nextDouble() < 0.22;
+    final itemCount = (_nivel >= 2 || isVip) ? (2 + _rng.nextInt(2)) : 1;
+    final List<OrderItem> items = [];
+    for (int i = 0; i < itemCount; i++) {
+      final p = available[_rng.nextInt(available.length)];
+      if (items.any((it) => it.product.id == p.id)) continue;
+      items.add(OrderItem(p, 1 + _rng.nextInt(min(2, p.stock))));
+    }
 
-    int paid = total;
+    // Promoção / Desconto (30% de chance)
+    int discountCents = 0;
+    String discountLabel = '';
+    if (_rng.nextDouble() < 0.30) {
+      discountCents = 200; // R$ 2,00 de desconto
+      discountLabel = 'Oferta: -R\$ 2,00';
+    }
+
+    // Escolhe método de pagamento
+    final methods = [PaymentMethod.dinheiro, PaymentMethod.pix, PaymentMethod.cartao, PaymentMethod.dividido, PaymentMethod.parcelado];
+    var method = methods[_rng.nextInt(methods.length)];
+    final rawTotal = items.fold(0, (s, i) => s + i.subtotal);
+    final total = max(100, rawTotal - discountCents);
+
+    int installments = 1;
+    if (method == PaymentMethod.parcelado) {
+      if (total % 200 == 0 && total >= 400) {
+        installments = 2;
+      } else {
+        method = PaymentMethod.cartao;
+      }
+    }
+
+    int paidCash = total;
     if (method == PaymentMethod.dinheiro) {
-      final notas = [10, 20, 50, 100];
-      paid = notas.firstWhere((n) => n > total, orElse: () => total + 10);
+      final notas = [1000, 2000, 5000, 10000];
+      paidCash = notas.firstWhere((n) => n > total, orElse: () => ((total ~/ 1000) + 1) * 1000);
     } else if (method == PaymentMethod.pix) {
-      paid = _rng.nextDouble() < 0.7 ? total : max(1, total - (1 + _rng.nextInt(4)));
+      paidCash = _rng.nextDouble() < 0.7 ? total : max(100, total - 150);
+    } else if (method == PaymentMethod.dividido) {
+      paidCash = (total > 1000) ? 1000 : 500;
+      if (paidCash >= total) {
+        method = PaymentMethod.dinheiro;
+        paidCash = total + 500;
+      }
     }
 
     var order = CustomerOrder(
       customerName: _customerNames[_rng.nextInt(_customerNames.length)],
-      product: prod,
-      quantity: qty,
-      paymentMethod: method,
-      paidAmount: paid,
+      isVip: isVip,
+      items: items,
+      discountCents: discountCents,
+      discountLabel: discountLabel,
+      method: method,
+      paidCashCents: paidCash,
+      installments: installments,
     );
 
+    _flameGame.summonCustomer(isVip);
+
+    final resumoItens = items.map((i) => '${i.qty} ${i.product.name}').join(' e ');
     if (method == PaymentMethod.dinheiro) {
-      _falar(
-        '${order.customerName} quer $qty ${prod.name} de ${prod.sellPrice} reais, dando $total reais. Pagou com $paid reais. Quanto devemos dar de troco?',
-      );
+      _falar('${order.customerName} pegou $resumoItens. Total ${speakMoney(order.total)}. Pagou com ${speakMoney(order.paidCashCents)}. Quanto de troco?');
     } else if (method == PaymentMethod.pix) {
-      _falar(
-        '${order.customerName} comprou $qty ${prod.name} de ${prod.sellPrice} reais e enviou um Pix de $paid reais. Esse valor está certo ou errado?',
-      );
+      _falar('${order.customerName} pegou $resumoItens e mandou um Pix de ${speakMoney(order.paidCashCents)}. Está certo ou errado?');
+    } else if (method == PaymentMethod.dividido) {
+      _falar('${order.customerName} deu ${speakMoney(order.paidCashCents)} em dinheiro. Quanto falta passar no cartão?');
+    } else if (method == PaymentMethod.parcelado) {
+      _falar('Compra de ${speakMoney(order.total)} em ${order.installments} vezes sem juros. Quanto fica cada parcela?');
     } else {
-      _falar(
-        '${order.customerName} quer $qty ${prod.name} de ${prod.sellPrice} reais no cartão. Qual o valor total para digitar na maquininha?',
-      );
+      _falar('${order.customerName} pegou $resumoItens no cartão. Qual o valor total na maquininha?');
     }
 
-    int trocoMontado = 0;
-    String cartaoDigitado = '';
-    String feedback =
-        '${order.customerName} quer ${order.quantity}x ${prod.emoji} ${prod.name} (R\$ ${prod.sellPrice} cada).';
+    int mountedCents = 0;
+    bool showHint = false;
+    String feedback = items.map((i) => '${i.qty}x ${i.product.emoji} ${i.product.name} (${fmtMoney(i.product.sellCents)})').join('  +  ');
+    if (discountLabel.isNotEmpty) feedback += '  |  🏷️ $discountLabel';
     bool isError = false;
 
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            void finishSale(String okMsg) {
-              setState(() {
-                prod.stock -= order.quantity;
-                _moedas += order.total;
-                _faturamento += order.total;
-                _clientesAtendidos++;
-                _addXp(0.25);
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setM) {
+          void finishSale(String okMsg) {
+            bool triggerEndOfDay = false;
+            setState(() {
+              for (final it in order.items) {
+                it.product.stock = max(0, it.product.stock - it.qty);
+              }
+              _moedasCents += order.total;
+              _faturamentoTotalCents += order.total;
+              _faturamentoDiaCents += order.total;
+              _custoDiaCents += order.totalCost;
+              _clientesAtendidos++;
+              _clientesDia++;
+              _combo++;
+              if (order.isVip) _diamantes += 2;
+              _addXp(order.isVip ? 0.40 : 0.25);
+              if (_clientesDia >= 5) triggerEndOfDay = true;
+            });
+            _flameGame.celebrateSale(coinShower: _combo >= 3 || order.isVip);
+            Navigator.pop(ctx);
+            final comboMsg = _combo >= 3 ? ' Super Atendente! Combo $_combo!' : '';
+            _falar('Muito bem! $okMsg$comboMsg');
+            _showToast('$okMsg (+${fmtMoney(order.total)})${order.isVip ? " +2💎" : ""}');
+            if (triggerEndOfDay) {
+              Future.delayed(const Duration(milliseconds: 900), () {
+                if (mounted) _openEndOfDayModal();
               });
-              _flameGame.celebrateJump();
-              Navigator.pop(ctx);
-              _falar('Muito bem! $okMsg');
-              _showToast('$okMsg (+R\$ ${order.total})');
             }
+          }
 
-            return AlertDialog(
-              backgroundColor: const Color(0xFFFFF8E1),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: const BorderSide(color: Color(0xFF43A047), width: 3),
-              ),
-              title: Text(
-                '🧾 Caixa — ${order.customerName}',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-              ),
-              content: SizedBox(
-                width: 480,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: isError ? Colors.red.shade50 : Colors.green.shade50,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
+          return AlertDialog(
+            backgroundColor: const Color(0xFFFFF8E1),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: BorderSide(color: order.isVip ? Colors.amber : const Color(0xFF43A047), width: 3),
+            ),
+            title: Text(
+              '${order.isVip ? "👑 VIP — " : "🧾 Caixa — "}${order.customerName}',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+            ),
+            content: SizedBox(
+              width: 500,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _feedbackBox(feedback, isError),
+                    if (showHint)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
                         child: Text(
-                          feedback,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: isError ? Colors.red.shade900 : Colors.green.shade900,
-                          ),
+                          '💡 Rascunho: Total da compra = ${fmtMoney(order.total)}',
+                          style: const TextStyle(color: Colors.indigo, fontWeight: FontWeight.bold),
                         ),
                       ),
+                    const SizedBox(height: 8),
+
+                    // PIX
+                    if (order.method == PaymentMethod.pix) ...[
+                      Text('📱 Comprovante PIX recebido: ${fmtMoney(order.paidCashCents)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.teal)),
                       const SizedBox(height: 10),
-                      if (order.paymentMethod == PaymentMethod.dinheiro) ...[
-                        Text(
-                          '💵 DINHEIRO — Total: R\$ ${order.total} | Recebido: R\$ ${order.paidAmount}',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Troco montado: R\$ $trocoMontado',
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.deepOrange,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [1, 2, 5, 10, 20].map((v) {
-                            return ElevatedButton(
-                              onPressed: () => setModalState(() => trocoMontado += v),
-                              child: Text('+ R\$ $v'),
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            OutlinedButton(
-                              onPressed: () => setModalState(() => trocoMontado = 0),
-                              child: const Text('Limpar'),
-                            ),
-                            const SizedBox(width: 10),
-                            FilledButton(
-                              onPressed: () {
-                                if (trocoMontado == order.expectedChange) {
-                                  finishSale('Troco certinho!');
-                                } else {
-                                  setModalState(() {
-                                    isError = true;
-                                    feedback =
-                                        'Ops! Calcule R\$ ${order.paidAmount} - R\$ ${order.total}.';
-                                  });
-                                  _falar(
-                                    'Ops, esse troco não está certo! Quanto é ${order.paidAmount} menos ${order.total}?',
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          OutlinedButton(
+                            onPressed: () {
+                              if (order.paidCashCents != order.total) {
+                                setM(() {
+                                  isError = false;
+                                  feedback = 'Boa! O cliente corrigiu e enviou ${fmtMoney(order.total)}!';
+                                  order = CustomerOrder(
+                                    customerName: order.customerName,
+                                    isVip: order.isVip,
+                                    items: order.items,
+                                    discountCents: order.discountCents,
+                                    discountLabel: order.discountLabel,
+                                    method: PaymentMethod.pix,
+                                    paidCashCents: order.total,
                                   );
-                                }
-                              },
-                              child: const Text('Entregar Troco'),
-                            ),
-                          ],
-                        ),
-                      ],
-                      if (order.paymentMethod == PaymentMethod.pix) ...[
-                        const Text(
-                          '📱 PAGAMENTO VIA PIX',
-                          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.teal),
-                        ),
-                        const SizedBox(height: 6),
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: Colors.teal.shade50,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: Colors.teal),
+                                });
+                                _falar('Boa observação! Agora o cliente enviou o valor certo.');
+                              } else {
+                                setM(() { _combo = 0; isError = true; feedback = 'Olhe bem! O Pix veio certinho!'; });
+                              }
+                            },
+                            child: const Text('Valor Errado'),
                           ),
-                          child: Text(
-                            'Comprovante recebido: R\$ ${order.paidAmount},00',
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.teal,
-                            ),
+                          const SizedBox(width: 10),
+                          FilledButton(
+                            onPressed: () {
+                              if (order.paidCashCents == order.total) {
+                                finishSale('Pix confirmado!');
+                              } else {
+                                setM(() { _combo = 0; isError = true; feedback = 'Atenção! O Pix veio ${fmtMoney(order.paidCashCents)}, mas o total é ${fmtMoney(order.total)}!'; });
+                                _falar('Atenção! O valor do Pix não bate com o total.');
+                              }
+                            },
+                            child: const Text('Confirmar Pix'),
                           ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            OutlinedButton(
-                              onPressed: () {
-                                if (order.paidAmount != order.total) {
-                                  setModalState(() {
-                                    isError = false;
-                                    feedback =
-                                        'Boa! O cliente corrigiu e enviou R\$ ${order.total} agora!';
-                                    order = CustomerOrder(
-                                      customerName: order.customerName,
-                                      product: order.product,
-                                      quantity: order.quantity,
-                                      paymentMethod: PaymentMethod.pix,
-                                      paidAmount: order.total,
-                                    );
-                                  });
-                                  _falar(
-                                    'Boa observação! O cliente corrigiu e enviou ${order.total} reais. Pode confirmar!',
-                                  );
-                                } else {
-                                  setModalState(() {
-                                    isError = true;
-                                    feedback = 'Confira bem! O valor do Pix está certinho.';
-                                  });
-                                  _falar('Olhe bem! O valor do Pix veio certinho.');
-                                }
-                              },
-                              child: const Text('Valor Errado'),
+                        ],
+                      ),
+                    ] else ...[
+                      // DINHEIRO / CARTÃO / DIVIDIDO / PARCELADO (usa botões de notas e centavos)
+                      Text(
+                        order.method == PaymentMethod.dinheiro
+                            ? '💵 DINHEIRO — Recebido: ${fmtMoney(order.paidCashCents)} | Monte o TROCO:'
+                            : order.method == PaymentMethod.dividido
+                                ? '💵+💳 DIVIDIDO — Deu ${fmtMoney(order.paidCashCents)} em dinheiro. Quanto falta no cartão?'
+                                : order.method == PaymentMethod.parcelado
+                                    ? '💳 PARCELADO — ${order.installments}x sem juros. Valor de 1 PARCELA:'
+                                    : '💳 CARTÃO — Monte o valor TOTAL na maquininha:',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Valor montado: ${fmtMoney(mountedCents)}',
+                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.deepOrange),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.center,
+                        children: [5, 10, 25, 50, 100, 200, 500, 1000, 2000].map((v) {
+                          final label = v < 100 ? '+${v}¢' : '+R\$${v ~/ 100}';
+                          return ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              backgroundColor: v < 100 ? Colors.amber.shade100 : Colors.green.shade50,
                             ),
-                            const SizedBox(width: 10),
-                            FilledButton(
-                              onPressed: () {
-                                if (order.paidAmount == order.total) {
-                                  finishSale('Pix confirmado!');
-                                } else {
-                                  setModalState(() {
-                                    isError = true;
-                                    feedback =
-                                        'Atenção! O Pix veio R\$ ${order.paidAmount}, mas o total é R\$ ${order.total}!';
-                                  });
-                                  _falar(
-                                    'Atenção! O Pix veio ${order.paidAmount} reais, mas a compra deu ${order.total} reais!',
-                                  );
-                                }
-                              },
-                              child: const Text('Confirmar Pix'),
-                            ),
-                          ],
-                        ),
-                      ],
-                      if (order.paymentMethod == PaymentMethod.cartao) ...[
-                        const Text(
-                          '💳 CARTÃO DE CRÉDITO — Digite o total na maquininha:',
-                          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.indigo),
-                        ),
-                        const SizedBox(height: 6),
-                        Container(
-                          width: 220,
-                          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF263238),
-                            borderRadius: BorderRadius.circular(8),
+                            onPressed: () => setM(() => mountedCents += v),
+                            child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          OutlinedButton(onPressed: () => setM(() => mountedCents = 0), child: const Text('Limpar')),
+                          const SizedBox(width: 10),
+                          FilledButton(
+                            onPressed: () {
+                              final target = order.method == PaymentMethod.dinheiro
+                                  ? order.expectedChange
+                                  : order.method == PaymentMethod.dividido
+                                      ? order.splitRemaining
+                                      : order.method == PaymentMethod.parcelado
+                                          ? order.installmentValue
+                                          : order.total;
+                              if (mountedCents == target) {
+                                finishSale('Conta certinha!');
+                              } else {
+                                setM(() {
+                                  _combo = 0;
+                                  isError = true;
+                                  feedback = 'Ops! Tente de novo. Use o botão Dica se precisar de ajuda!';
+                                });
+                                _falar('Ops! Esse valor não está certo. Tente calcular novamente!');
+                              }
+                            },
+                            child: const Text('Confirmar Valor'),
                           ),
-                          child: Text(
-                            'R\$ ${cartaoDigitado.isEmpty ? "0" : cartaoDigitado},00',
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF80CBC4),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          alignment: WrapAlignment.center,
-                          children: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']
-                              .map((d) => SizedBox(
-                                    width: 44,
-                                    height: 36,
-                                    child: ElevatedButton(
-                                      style: ElevatedButton.styleFrom(padding: EdgeInsets.zero),
-                                      onPressed: () => setModalState(() {
-                                        if (cartaoDigitado.length < 3) cartaoDigitado += d;
-                                      }),
-                                      child: Text(d),
-                                    ),
-                                  ))
-                              .toList(),
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            OutlinedButton(
-                              onPressed: () => setModalState(() => cartaoDigitado = ''),
-                              child: const Text('Apagar'),
-                            ),
-                            const SizedBox(width: 10),
-                            FilledButton(
-                              onPressed: () {
-                                final typed = int.tryParse(cartaoDigitado) ?? -1;
-                                if (typed == order.total) {
-                                  finishSale('Cartão aprovado!');
-                                } else {
-                                  setModalState(() {
-                                    isError = true;
-                                    feedback =
-                                        'Valor incorreto! Multiplique ${order.quantity} x R\$ ${prod.sellPrice}.';
-                                  });
-                                  _falar(
-                                    'Valor incorreto! Quanto é ${order.quantity} vezes ${prod.sellPrice}?',
-                                  );
-                                }
-                              },
-                              child: const Text('Cobrar'),
-                            ),
-                          ],
-                        ),
-                      ],
+                        ],
+                      ),
                     ],
-                  ),
+                  ],
                 ),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Cancelar'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+            ),
+            actions: [
+              TextButton(onPressed: () => setM(() => showHint = !showHint), child: const Text('💡 Dica')),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  // ==========================================
+  // 4. FECHAMENTO DO DIA (EDUCAÇÃO FINANCEIRA)
+  // ==========================================
+  void _openEndOfDayModal() {
+    const contaLuzCents = 2500; // R$ 25,00
+    final lucroReal = _faturamentoDiaCents - _custoDiaCents - contaLuzCents;
+    _falar('Fim do expediente do dia $_dia! Vamos ver quanto a mercearia lucrou hoje.');
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFFFFF8E1),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Colors.deepOrange, width: 3)),
+        title: Text('🌙 Fechamento do Dia $_dia', style: const TextStyle(fontWeight: FontWeight.bold)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('💰 Total vendido hoje: ${fmtMoney(_faturamentoDiaCents)}', style: const TextStyle(fontSize: 16)),
+            Text('📦 Custo das mercadorias: -${fmtMoney(_custoDiaCents)}', style: const TextStyle(fontSize: 16, color: Colors.brown)),
+            const Text('💡 Conta de luz da loja: -R\$ 25,00', style: TextStyle(fontSize: 16, color: Colors.red)),
+            const Divider(height: 16),
+            Text(
+              '📈 Lucro Real do Dia: ${fmtMoney(lucroReal)}',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: lucroReal >= 0 ? Colors.green.shade800 : Colors.red),
+            ),
+          ],
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () {
+              setState(() {
+                _moedasCents = max(0, _moedasCents - contaLuzCents);
+                _dia++;
+                _clientesDia = 0;
+                _faturamentoDiaCents = 0;
+                _custoDiaCents = 0;
+              });
+              _saveProgress();
+              Navigator.pop(ctx);
+              _falar('Bom dia! Começando o dia $_dia no Mercadinho do Pietro!');
+            },
+            child: const Text('Pagar Luz e Abrir Novo Dia ☀️'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _feedbackBox(String text, bool isError) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: isError ? Colors.red.shade50 : Colors.green.shade50,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(fontWeight: FontWeight.w600, color: isError ? Colors.red.shade900 : Colors.green.shade900),
+      ),
     );
   }
 
   void _showToast(String text) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(text, style: const TextStyle(fontWeight: FontWeight.bold)),
-        duration: const Duration(seconds: 2),
-        behavior: SnackBarBehavior.floating,
-      ),
+      SnackBar(content: Text(text, style: const TextStyle(fontWeight: FontWeight.bold)), duration: const Duration(seconds: 2), behavior: SnackBarBehavior.floating),
     );
   }
 
@@ -1034,11 +1469,7 @@ class _GameScreenState extends State<GameScreen> {
         Text(label, style: const TextStyle(fontSize: 11, color: Colors.grey)),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: c.withAlpha(30),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: c),
-          ),
+          decoration: BoxDecoration(color: c.withAlpha(30), borderRadius: BorderRadius.circular(8), border: Border.all(color: c)),
           child: Text(val, style: TextStyle(fontWeight: FontWeight.bold, color: c)),
         ),
       ],
@@ -1051,6 +1482,8 @@ class _GameScreenState extends State<GameScreen> {
       body: Stack(
         children: [
           Positioned.fill(child: GameWidget(game: _flameGame)),
+
+          // BARRA SUPERIOR
           Positioned(
             top: 10,
             left: 12,
@@ -1061,21 +1494,18 @@ class _GameScreenState extends State<GameScreen> {
                 Row(
                   children: [
                     Container(
-                      width: 54,
-                      height: 54,
+                      width: 52,
+                      height: 52,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: const Color(0xFF42A5F5),
                         border: Border.all(color: Colors.white, width: 3),
-                        boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 4)],
                       ),
-                      child: const ClipOval(
-                        child: CustomPaint(painter: _PietroAvatarPainter()),
-                      ),
+                      child: const ClipOval(child: CustomPaint(painter: _PietroAvatarPainter())),
                     ),
                     const SizedBox(width: 6),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
                         color: const Color(0xDD1F2937),
                         borderRadius: BorderRadius.circular(14),
@@ -1084,25 +1514,14 @@ class _GameScreenState extends State<GameScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            '⭐ Nível $_nivel',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                          ),
+                          Text('⭐ Nível $_nivel  •  Dia $_dia', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
                           const SizedBox(height: 4),
                           SizedBox(
-                            width: 85,
-                            height: 8,
+                            width: 100,
+                            height: 7,
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(4),
-                              child: LinearProgressIndicator(
-                                value: _xp,
-                                backgroundColor: Colors.grey.shade700,
-                                color: const Color(0xFFFFCA28),
-                              ),
+                              child: LinearProgressIndicator(value: _xp, backgroundColor: Colors.grey.shade700, color: const Color(0xFFFFCA28)),
                             ),
                           ),
                         ],
@@ -1112,17 +1531,18 @@ class _GameScreenState extends State<GameScreen> {
                 ),
                 Row(
                   children: [
-                    _currencyPill('🪙', '$_moedas'),
-                    const SizedBox(width: 10),
+                    if (_combo >= 2) ...[
+                      _currencyPill('🔥', 'Combo $_combo'),
+                      const SizedBox(width: 8),
+                    ],
+                    _currencyPill('🪙', fmtMoney(_moedasCents)),
+                    const SizedBox(width: 8),
                     _currencyPill('💎', '$_diamantes'),
                   ],
                 ),
                 Row(
                   children: [
-                    _topSquareBtn(
-                      _somAtivo ? Icons.volume_up : Icons.volume_off,
-                      _toggleSom,
-                    ),
+                    _topSquareBtn(_somAtivo ? Icons.volume_up : Icons.volume_off, _toggleSom),
                     const SizedBox(width: 8),
                     _topSquareBtn(_pausado ? Icons.play_arrow : Icons.pause, () {
                       setState(() => _pausado = !_pausado);
@@ -1133,11 +1553,13 @@ class _GameScreenState extends State<GameScreen> {
               ],
             ),
           ),
+
+          // QUADRO DE OBJETIVOS
           Positioned(
-            top: 74,
+            top: 72,
             left: 12,
             child: Container(
-              width: 165,
+              width: 170,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
                 color: const Color(0xDD1E293B),
@@ -1147,29 +1569,20 @@ class _GameScreenState extends State<GameScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Objetivos:',
-                    style: TextStyle(
-                      color: Color(0xFFFFCA28),
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                    ),
-                  ),
+                  const Text('Objetivos do Dia:', style: TextStyle(color: Color(0xFFFFCA28), fontWeight: FontWeight.bold, fontSize: 13)),
                   const SizedBox(height: 6),
-                  _goalRow(
-                    'Atender 5 clientes\n($_clientesAtendidos/5)',
-                    _clientesAtendidos >= 5,
-                  ),
+                  _goalRow('Atender 5 clientes\n($_clientesDia/5)', _clientesDia >= 5),
                   const SizedBox(height: 6),
-                  _goalRow(
-                    'Faturar R\$ 500\n(R\$ $_faturamento / 500)',
-                    _faturamento >= 500,
-                  ),
+                  _goalRow('Faturar R\$ 500\n(${fmtMoney(_faturamentoTotalCents)})', _faturamentoTotalCents >= 50000),
                 ],
               ),
             ),
           ),
+
+          // D-PAD AZUL
           Positioned(bottom: 14, left: 18, child: _buildDpad()),
+
+          // BOTÕES COMPRAR E INTERAGIR (DINÂMICO POR ZONA)
           Positioned(
             bottom: 14,
             right: 18,
@@ -1177,16 +1590,20 @@ class _GameScreenState extends State<GameScreen> {
               children: [
                 _actionCircleBtn(
                   icon: Icons.shopping_cart,
-                  label: 'Comprar',
+                  label: 'Loja / Estoque',
                   color: const Color(0xFF1976D2),
-                  onTap: _openBuyModal,
+                  onTap: _openBuyAndSupplierModal,
                 ),
                 const SizedBox(width: 14),
                 _actionCircleBtn(
-                  icon: Icons.pan_tool,
-                  label: 'Interagir',
+                  icon: _zonaAtual == 'Balança'
+                      ? Icons.scale
+                      : _zonaAtual == 'Prateleira'
+                          ? Icons.inventory_2
+                          : Icons.pan_tool,
+                  label: _zonaAtual,
                   color: const Color(0xFF43A047),
-                  onTap: _openCashierModal,
+                  onTap: _onInteractPressed,
                 ),
               ],
             ),
@@ -1199,19 +1616,12 @@ class _GameScreenState extends State<GameScreen> {
   Widget _currencyPill(String emoji, String value) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: const Color(0xDD1F2937),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.black87, width: 2),
-      ),
+      decoration: BoxDecoration(color: const Color(0xDD1F2937), borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.black87, width: 2)),
       child: Row(
         children: [
-          Text(emoji, style: const TextStyle(fontSize: 16)),
-          const SizedBox(width: 6),
-          Text(
-            value,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
-          ),
+          Text(emoji, style: const TextStyle(fontSize: 15)),
+          const SizedBox(width: 5),
+          Text(value, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
         ],
       ),
     );
@@ -1221,14 +1631,10 @@ class _GameScreenState extends State<GameScreen> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 42,
-        height: 42,
-        decoration: BoxDecoration(
-          color: const Color(0xFF1E88E5),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.black87, width: 2),
-        ),
-        child: Icon(icon, color: Colors.white, size: 24),
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(color: const Color(0xFF1E88E5), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.black87, width: 2)),
+        child: Icon(icon, color: Colors.white, size: 22),
       ),
     );
   }
@@ -1237,15 +1643,9 @@ class _GameScreenState extends State<GameScreen> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(
-          done ? Icons.check_box : Icons.check_box_outline_blank,
-          color: done ? const Color(0xFF66BB6A) : const Color(0xFFFFCA28),
-          size: 16,
-        ),
+        Icon(done ? Icons.check_box : Icons.check_box_outline_blank, color: done ? const Color(0xFF66BB6A) : const Color(0xFFFFCA28), size: 16),
         const SizedBox(width: 6),
-        Expanded(
-          child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 11, height: 1.2)),
-        ),
+        Expanded(child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 11, height: 1.2))),
       ],
     );
   }
@@ -1256,24 +1656,14 @@ class _GameScreenState extends State<GameScreen> {
         onTapDown: (_) => _flameGame.moveDir = dir,
         onTapUp: (_) => _flameGame.moveDir = Vector2.zero(),
         onTapCancel: () => _flameGame.moveDir = Vector2.zero(),
-        child: Container(
-          width: 34,
-          height: 34,
-          alignment: Alignment.center,
-          child: Icon(icon, color: Colors.white, size: 22),
-        ),
+        child: Container(width: 34, height: 34, alignment: Alignment.center, child: Icon(icon, color: Colors.white, size: 22)),
       );
     }
 
     return Container(
       width: 108,
       height: 108,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: const Color(0xEE1565C0),
-        border: Border.all(color: Colors.black87, width: 3),
-        boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6)],
-      ),
+      decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xEE1565C0), border: Border.all(color: Colors.black87, width: 3)),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -1282,11 +1672,7 @@ class _GameScreenState extends State<GameScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               dirBtn(Icons.arrow_left, Vector2(-1, 0)),
-              Container(
-                width: 22,
-                height: 22,
-                decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF0D47A1)),
-              ),
+              Container(width: 22, height: 22, decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF0D47A1))),
               dirBtn(Icons.arrow_right, Vector2(1, 0)),
             ],
           ),
@@ -1296,40 +1682,23 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
-  Widget _actionCircleBtn({
-    required IconData icon,
-    required String label,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
+  Widget _actionCircleBtn({required IconData icon, required String label, required Color color, required VoidCallback onTap}) {
     return GestureDetector(
       onTap: onTap,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: color,
-              border: Border.all(color: Colors.white, width: 3),
-              boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 6)],
-            ),
-            child: Icon(icon, color: Colors.white, size: 32),
+            width: 62,
+            height: 62,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: color, border: Border.all(color: Colors.white, width: 3)),
+            child: Icon(icon, color: Colors.white, size: 30),
           ),
           const SizedBox(height: 3),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.black87, width: 1.5),
-            ),
-            child: Text(
-              label,
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-            ),
+            decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.black87, width: 1.5)),
+            child: Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
           ),
         ],
       ),
@@ -1346,29 +1715,11 @@ class _PietroAvatarPainter extends CustomPainter {
     final cy = size.height * 0.56;
     canvas.drawCircle(Offset(cx, cy + 20), 18, Paint()..color = const Color(0xFFE53935));
     canvas.drawCircle(Offset(cx, cy), 15, Paint()..color = const Color(0xFFF3BC92));
-    canvas.drawArc(
-      Rect.fromCenter(center: Offset(cx, cy - 3), width: 31, height: 24),
-      pi,
-      pi,
-      true,
-      Paint()..color = const Color(0xFF1C1614),
-    );
-    canvas.drawArc(
-      Rect.fromCenter(center: Offset(cx, cy + 5), width: 26, height: 18),
-      0,
-      pi,
-      true,
-      Paint()..color = const Color(0xFF211A17),
-    );
+    canvas.drawArc(Rect.fromCenter(center: Offset(cx, cy - 3), width: 31, height: 24), pi, pi, true, Paint()..color = const Color(0xFF1C1614));
+    canvas.drawArc(Rect.fromCenter(center: Offset(cx, cy + 5), width: 26, height: 18), 0, pi, true, Paint()..color = const Color(0xFF211A17));
     canvas.drawCircle(Offset(cx - 5, cy - 1), 2, Paint()..color = const Color(0xFF1C1614));
     canvas.drawCircle(Offset(cx + 5, cy - 1), 2, Paint()..color = const Color(0xFF1C1614));
-    canvas.drawArc(
-      Rect.fromCenter(center: Offset(cx, cy + 5), width: 10, height: 6),
-      0,
-      pi,
-      true,
-      Paint()..color = Colors.white,
-    );
+    canvas.drawArc(Rect.fromCenter(center: Offset(cx, cy + 5), width: 10, height: 6), 0, pi, true, Paint()..color = Colors.white);
   }
 
   @override
