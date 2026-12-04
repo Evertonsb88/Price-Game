@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:ui';
 import 'package:flame/components.dart';
 import 'package:flame/game.dart';
 import 'package:flame_audio/flame_audio.dart';
@@ -362,20 +363,14 @@ class ArticulatedCustomer extends PositionComponent {
     canvas.save();
     canvas.translate(cx, bottomY - bob);
 
-    // Pernas
     canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-13, -46, 11, 40), const Radius.circular(5)), Paint()..color = const Color(0xFF37474F));
     canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(2, -46, 11, 40), const Radius.circular(5)), Paint()..color = const Color(0xFF455A64));
-
-    // Camisa
     canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-18, -94, 36, 52), const Radius.circular(12)), Paint()..color = shirtColor);
-
-    // Cabeça
     canvas.drawCircle(const Offset(0, -112), 18, Paint()..color = const Color(0xFFFFCC99));
     canvas.drawArc(Rect.fromCenter(center: const Offset(0, -116), width: 36, height: 26), pi, pi, true, Paint()..color = const Color(0xFF5D4037));
     canvas.drawCircle(const Offset(-6, -112), 2.5, Paint()..color = Colors.black87);
     canvas.drawCircle(const Offset(6, -112), 2.5, Paint()..color = Colors.black87);
 
-    // Coroa VIP ou balãozinho de espera
     if (isVip) {
       final crown = Path()
         ..moveTo(-12, -132)
@@ -526,7 +521,7 @@ class MercadinhoFlameGame extends FlameGame {
 }
 
 // ==========================================
-// TELA PRINCIPAL + TODAS AS DINÂMICAS
+// TELA PRINCIPAL + CARDS CARTOON ANIMADOS
 // ==========================================
 class GameScreen extends StatefulWidget {
   const GameScreen({super.key});
@@ -542,7 +537,7 @@ class _GameScreenState extends State<GameScreen> {
 
   int _nivel = 1;
   double _xp = 0.2;
-  int _moedasCents = 25000; // R$ 250,00
+  int _moedasCents = 25000;
   int _diamantes = 10;
   int _clientesAtendidos = 0;
   int _clientesDia = 0;
@@ -555,7 +550,6 @@ class _GameScreenState extends State<GameScreen> {
   bool _somAtivo = true;
   String _zonaAtual = 'Caixa';
 
-  // Personalização do Pietro
   int _shirtIndex = 0;
   bool _hasCap = false;
   bool _hasGlasses = false;
@@ -714,7 +708,7 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   // ==========================================
-  // 1. BALANÇA DO HORTIFRUTI (FRAÇÕES: 0,5 kg / 2 kg)
+  // 1. BALANÇA DO HORTIFRUTI (CARTOON 3D)
   // ==========================================
   void _openHortifrutiScaleModal() {
     final fruits = _products.where((p) => p.isHortifruti && p.unlocked).toList();
@@ -729,126 +723,144 @@ class _GameScreenState extends State<GameScreen> {
 
     _falar('Na balança! O quilo de ${prod.name} custa ${speakMoney(prod.sellCents)}. Quanto custa $weightLabel?');
 
-    showDialog(
+    showCartoonDialog(
       context: context,
-      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setM) => AlertDialog(
-          backgroundColor: const Color(0xFFFFF8E1),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Colors.green, width: 3)),
-          title: const Text('⚖️ Balança do Hortifruti', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: SizedBox(
-            width: 460,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _feedbackBox(feedback, isError),
-                  if (showHint)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        isHalf ? '💡 Dica: Meio quilo é a metade de ${fmtMoney(prod.sellCents)}!' : '💡 Dica: 2 quilos é ${fmtMoney(prod.sellCents)} + ${fmtMoney(prod.sellCents)}!',
-                        style: const TextStyle(color: Colors.indigo, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  const SizedBox(height: 10),
-                  Text('Etiqueta da balança: ${fmtMoney(typedCents)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.deepOrange)),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    alignment: WrapAlignment.center,
-                    children: [50, 100, 200, 500].map((v) => ElevatedButton(
-                      onPressed: () => setM(() => typedCents += v),
-                      child: Text('+ ${fmtMoney(v)}'),
-                    )).toList(),
-                  ),
-                ],
+        builder: (ctx, setM) => CartoonDialog(
+          title: 'Balança - Hortifruti',
+          headerIcon: Icons.scale,
+          footer: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => setM(() => showHint = !showHint),
+                child: const Text('💡 Dica', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0D47A1))),
               ),
-            ),
+              const Text('|', style: TextStyle(color: Colors.grey)),
+              TextButton(
+                onPressed: () => setM(() => typedCents = 0),
+                child: const Text('Limpar', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF5D4037))),
+              ),
+              const Text('|', style: TextStyle(color: Colors.grey)),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancelar', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFC62828))),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => setM(() => showHint = !showHint), child: const Text('💡 Dica')),
-            TextButton(onPressed: () => setM(() => typedCents = 0), child: const Text('Limpar')),
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Sair')),
-            FilledButton(
-              onPressed: () {
-                if (typedCents == expectedCents) {
-                  setState(() {
-                    _moedasCents += expectedCents;
-                    _faturamentoTotalCents += expectedCents;
-                    _faturamentoDiaCents += expectedCents;
-                    _combo++;
-                    _addXp(0.2);
-                  });
-                  _flameGame.celebrateSale(coinShower: _combo >= 3);
-                  Navigator.pop(ctx);
-                  _falar('Pesagem perfeita! Você acertou ${speakMoney(expectedCents)}!');
-                  _showToast('Balança certa! +${fmtMoney(expectedCents)}');
-                } else {
-                  setM(() {
-                    _combo = 0;
-                    isError = true;
-                    feedback = 'Ops! Confira o preço do quilo (${fmtMoney(prod.sellCents)}) para $weightLabel.';
-                  });
-                  _falar('Ops! Tente calcular de novo quanto dá $weightLabel.');
-                }
-              },
-              child: const Text('Imprimir Etiqueta'),
-            ),
-          ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _cartoonInfoBox(feedback, isError),
+              if (showHint)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    isHalf ? '💡 Meio quilo é a metade de ${fmtMoney(prod.sellCents)}!' : '💡 2 quilos é ${fmtMoney(prod.sellCents)} + ${fmtMoney(prod.sellCents)}!',
+                    style: const TextStyle(color: Color(0xFF0D47A1), fontWeight: FontWeight.bold),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              GlossyBanner(
+                child: Text(
+                  '⚖️ Etiqueta da balança: ${fmtMoney(typedCents)}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF0D47A1)),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: [50, 100, 200, 500].map((v) => _chipMoneyBtn('+ ${fmtMoney(v)}', v < 100, () => setM(() => typedCents += v))).toList(),
+              ),
+              const SizedBox(height: 12),
+              GlossyButton(
+                label: 'Imprimir Etiqueta',
+                icon: Icons.check,
+                isPrimary: true,
+                onTap: () {
+                  if (typedCents == expectedCents) {
+                    setState(() {
+                      _moedasCents += expectedCents;
+                      _faturamentoTotalCents += expectedCents;
+                      _faturamentoDiaCents += expectedCents;
+                      _combo++;
+                      _addXp(0.2);
+                    });
+                    _flameGame.celebrateSale(coinShower: _combo >= 3);
+                    Navigator.pop(ctx);
+                    _falar('Pesagem perfeita! Você acertou ${speakMoney(expectedCents)}!');
+                    _showToast('Balança certa! +${fmtMoney(expectedCents)}');
+                  } else {
+                    setM(() {
+                      _combo = 0;
+                      isError = true;
+                      feedback = 'Ops! Confira o preço do quilo (${fmtMoney(prod.sellCents)}) para $weightLabel.';
+                    });
+                    _falar('Ops! Tente calcular de novo quanto dá $weightLabel.');
+                  }
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
   // ==========================================
-  // 2. COMPARAR FORNECEDORES + PRECIFICAR + UPGRADES
+  // 2. CENTRAL, FORNECEDORES, PRECIFICAÇÃO E UPGRADES
   // ==========================================
   void _openBuyAndSupplierModal() {
-    showDialog(
+    showCartoonDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFFFFF8E1),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Color(0xFF1976D2), width: 3)),
-        title: const Text('🛒 Central do Mercadinho', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: SizedBox(
-          width: 440,
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            alignment: WrapAlignment.center,
-            children: [
-              FilledButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _openSupplierComparisonModal();
-                },
-                icon: const Icon(Icons.local_shipping),
-                label: const Text('Comparar Fornecedores'),
-              ),
-              FilledButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _openPricingModal();
-                },
-                icon: const Icon(Icons.sell),
-                label: const Text('Precificar & Repor'),
-              ),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: Colors.purple),
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _openUpgradesModal();
-                },
-                icon: const Icon(Icons.auto_awesome),
-                label: const Text('Upgrades & Visual'),
-              ),
-            ],
+      barrierDismissible: true,
+      builder: (ctx) => CartoonDialog(
+        title: 'Central do Mercadinho',
+        headerIcon: Icons.storefront,
+        footer: Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Fechar', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFC62828))),
           ),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fechar'))],
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          alignment: WrapAlignment.center,
+          children: [
+            GlossyButton(
+              label: 'Fornecedores',
+              icon: Icons.local_shipping,
+              isPrimary: true,
+              onTap: () {
+                Navigator.pop(ctx);
+                _openSupplierComparisonModal();
+              },
+            ),
+            GlossyButton(
+              label: 'Precificar',
+              icon: Icons.sell,
+              isPrimary: true,
+              onTap: () {
+                Navigator.pop(ctx);
+                _openPricingModal();
+              },
+            ),
+            GlossyButton(
+              label: 'Visual & Loja',
+              icon: Icons.auto_awesome,
+              isPrimary: false,
+              onTap: () {
+                Navigator.pop(ctx);
+                _openUpgradesModal();
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -867,70 +879,61 @@ class _GameScreenState extends State<GameScreen> {
 
     _falar('Dois fornecedores trouxeram ${prod.name}! Qual sai mais barato por unidade?');
 
-    showDialog(
+    void pick(bool choseCheaper, int price) {
+      Navigator.pop(context);
+      if (choseCheaper) {
+        setState(() {
+          prod.stock += 4;
+          _moedasCents = max(0, _moedasCents - price);
+          _addXp(0.25);
+        });
+        _flameGame.celebrateSale();
+        _falar('Excelente negócio! Você economizou e ganhou 4 unidades!');
+        _showToast('Boa escolha! +4 ${prod.name} no estoque!');
+      } else {
+        _falar('O outro fornecedor estava mais barato por unidade! Fique de olho na divisão.');
+        _showToast('O outro fornecedor era mais barato por unidade!');
+      }
+    }
+
+    showCartoonDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFFFFF8E1),
-        title: Text('🚚 Fornecedores de ${prod.emoji} ${prod.name}'),
-        content: Column(
+      builder: (ctx) => CartoonDialog(
+        title: 'Fornecedores - ${prod.name}',
+        headerIcon: Icons.local_shipping,
+        footer: Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFC62828))),
+          ),
+        ),
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Escolha a oferta mais barata por unidade para ganhar bônus!'),
-            const SizedBox(height: 12),
-            Row(
+            _cartoonInfoBox('${prod.emoji} Escolha qual fornecedor sai mais barato por unidade!', false),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              alignment: WrapAlignment.center,
               children: [
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      if (aIsCheaper) {
-                        setState(() {
-                          prod.stock += 4;
-                          _moedasCents = max(0, _moedasCents - priceA);
-                          _addXp(0.25);
-                        });
-                        _falar('Excelente negócio! Você economizou e ganhou 4 unidades!');
-                        _showToast('Boa escolha! +4 ${prod.name} no estoque!');
-                      } else {
-                        _falar('O outro fornecedor estava mais barato por unidade! Fique de olho na divisão.');
-                        _showToast('O outro fornecedor era mais barato por unidade!');
-                      }
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Text('Fornecedor A\n$qtyA un. por ${fmtMoney(priceA)}', textAlign: TextAlign.center),
-                    ),
-                  ),
+                GlossyButton(
+                  label: 'A: ${qtyA}x por ${fmtMoney(priceA)}',
+                  icon: Icons.looks_one,
+                  isPrimary: true,
+                  onTap: () => pick(aIsCheaper, priceA),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      if (!aIsCheaper) {
-                        setState(() {
-                          prod.stock += 4;
-                          _moedasCents = max(0, _moedasCents - priceB);
-                          _addXp(0.25);
-                        });
-                        _falar('Excelente negócio! Você economizou e ganhou 4 unidades!');
-                        _showToast('Boa escolha! +4 ${prod.name} no estoque!');
-                      } else {
-                        _falar('O outro fornecedor estava mais barato por unidade! Fique de olho na divisão.');
-                        _showToast('O outro fornecedor era mais barato por unidade!');
-                      }
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Text('Fornecedor B\n$qtyB un. por ${fmtMoney(priceB)}', textAlign: TextAlign.center),
-                    ),
-                  ),
+                GlossyButton(
+                  label: 'B: ${qtyB}x por ${fmtMoney(priceB)}',
+                  icon: Icons.looks_two,
+                  isPrimary: true,
+                  onTap: () => pick(!aIsCheaper, priceB),
                 ),
               ],
             ),
           ],
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar'))],
       ),
     );
   }
@@ -945,86 +948,88 @@ class _GameScreenState extends State<GameScreen> {
 
     _falar('${unlocked[0].name} custou ${speakMoney(unlocked[0].costCents)}. Com ${speakMoney(targetProfit)} de lucro, por quanto vamos vender?');
 
-    showDialog(
+    showCartoonDialog(
       context: context,
-      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setM) {
           final prod = unlocked[idx];
           final expected = prod.costCents + targetProfit;
-          return AlertDialog(
-            backgroundColor: const Color(0xFFFFF8E1),
-            title: const Text('🏷️ Precificar & Repor Estoque'),
-            content: SizedBox(
-              width: 470,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Wrap(
-                      spacing: 6,
-                      children: List.generate(unlocked.length, (i) => ChoiceChip(
-                        label: Text('${unlocked[i].emoji} ${unlocked[i].name} (${unlocked[i].stock})'),
-                        selected: i == idx,
-                        onSelected: (_) => setM(() {
-                          idx = i;
-                          targetProfit = (2 + _rng.nextInt(4)) * 100 + (_rng.nextBool() ? 50 : 0);
-                          chosen = unlocked[i].costCents;
-                          isErr = false;
-                        }),
-                      )),
-                    ),
-                    const SizedBox(height: 8),
-                    _feedbackBox(msg, isErr),
-                    const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        _miniBox('Custo', fmtMoney(prod.costCents), Colors.blueGrey),
-                        const Text('+', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                        _miniBox('Lucro', fmtMoney(targetProfit), Colors.green),
-                        const Text('=', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                        _miniBox('Venda', fmtMoney(chosen), Colors.deepOrange),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 6,
-                      children: [-100, -50, 50, 100, 500].map((v) => ElevatedButton(
-                        onPressed: () => setM(() => chosen = max(0, chosen + v)),
-                        child: Text(v > 0 ? '+${fmtMoney(v)}' : fmtMoney(v)),
-                      )).toList(),
-                    ),
-                  ],
-                ),
+          return CartoonDialog(
+            title: 'Precificar & Repor',
+            headerIcon: Icons.sell,
+            footer: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Fechar', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFC62828))),
               ),
             ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fechar')),
-              FilledButton(
-                onPressed: () {
-                  if (chosen == expected) {
-                    setState(() {
-                      prod.sellCents = expected;
-                      prod.stock += 4;
-                      _moedasCents = max(0, _moedasCents - prod.costCents);
-                      _addXp(0.15);
-                    });
-                    _flameGame.celebrateSale();
-                    Navigator.pop(ctx);
-                    _falar('Acertou! ${prod.name} agora custa ${speakMoney(expected)}!');
-                    _showToast('Preço atualizado: ${fmtMoney(expected)} (+4 un.)');
-                  } else {
-                    setM(() {
-                      isErr = true;
-                      msg = 'Quase! Some ${fmtMoney(prod.costCents)} + ${fmtMoney(targetProfit)}.';
-                    });
-                    _falar('Quase lá! Tente somar os reais e os centavos novamente.');
-                  }
-                },
-                child: const Text('Confirmar (+4 un.)'),
-              ),
-            ],
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  children: List.generate(unlocked.length, (i) => ChoiceChip(
+                    label: Text('${unlocked[i].emoji} ${unlocked[i].name} (${unlocked[i].stock})'),
+                    selected: i == idx,
+                    onSelected: (_) => setM(() {
+                      idx = i;
+                      targetProfit = (2 + _rng.nextInt(4)) * 100 + (_rng.nextBool() ? 50 : 0);
+                      chosen = unlocked[i].costCents;
+                      isErr = false;
+                    }),
+                  )),
+                ),
+                const SizedBox(height: 8),
+                _cartoonInfoBox(msg, isErr),
+                const SizedBox(height: 10),
+                GlossyBanner(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      Text('Custo: ${fmtMoney(prod.costCents)}', style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF0D47A1))),
+                      const Text('+', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+                      Text('Lucro: ${fmtMoney(targetProfit)}', style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF1B5E20))),
+                      const Text('=', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+                      Text(fmtMoney(chosen), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: Color(0xFFD84315))),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
+                  children: [-100, -50, 50, 100, 500].map((v) => _chipMoneyBtn(v > 0 ? '+${fmtMoney(v)}' : fmtMoney(v), v.abs() < 100, () => setM(() => chosen = max(0, chosen + v)))).toList(),
+                ),
+                const SizedBox(height: 12),
+                GlossyButton(
+                  label: 'Confirmar (+4 un.)',
+                  icon: Icons.check,
+                  isPrimary: true,
+                  onTap: () {
+                    if (chosen == expected) {
+                      setState(() {
+                        prod.sellCents = expected;
+                        prod.stock += 4;
+                        _moedasCents = max(0, _moedasCents - prod.costCents);
+                        _addXp(0.15);
+                      });
+                      _flameGame.celebrateSale();
+                      Navigator.pop(ctx);
+                      _falar('Acertou! ${prod.name} agora custa ${speakMoney(expected)}!');
+                      _showToast('Preço atualizado: ${fmtMoney(expected)} (+4 un.)');
+                    } else {
+                      setM(() {
+                        isErr = true;
+                        msg = 'Quase! Some ${fmtMoney(prod.costCents)} + ${fmtMoney(targetProfit)}.';
+                      });
+                      _falar('Quase lá! Tente somar os reais e os centavos novamente.');
+                    }
+                  },
+                ),
+              ],
+            ),
           );
         },
       ),
@@ -1032,99 +1037,102 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   void _openUpgradesModal() {
-    showDialog(
+    showCartoonDialog(
       context: context,
+      barrierDismissible: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setM) => AlertDialog(
-          backgroundColor: const Color(0xFFFFF8E1),
-          title: const Text('✨ Loja de Upgrades & Visual'),
-          content: SizedBox(
-            width: 470,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+        builder: (ctx, setM) => CartoonDialog(
+          title: 'Visual & Novos Produtos',
+          headerIcon: Icons.auto_awesome,
+          footer: Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Fechar', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFC62828))),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('👕 Visual do Pietro (Diamantes 💎)', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF0D47A1))),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
                 children: [
-                  const Text('👕 Visual do Pietro (Diamantes 💎)', style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      ElevatedButton(
-                        onPressed: () {
-                          setState(() => _shirtIndex = (_shirtIndex + 1) % _shirtColors.length);
-                          _syncPietroLook();
-                          _saveProgress();
-                          setM(() {});
-                        },
-                        child: const Text('Trocar Cor da Camisa (Grátis)'),
-                      ),
-                      ElevatedButton(
-                        onPressed: _hasCap || _diamantes < 3 ? null : () {
-                          setState(() { _diamantes -= 3; _hasCap = true; });
-                          _syncPietroLook();
-                          _saveProgress();
-                          setM(() {});
-                        },
-                        child: Text(_hasCap ? '🧢 Boné (Equipado)' : '🧢 Boné (3 💎)'),
-                      ),
-                      ElevatedButton(
-                        onPressed: _hasGlasses || _diamantes < 4 ? null : () {
-                          setState(() { _diamantes -= 4; _hasGlasses = true; });
-                          _syncPietroLook();
-                          _saveProgress();
-                          setM(() {});
-                        },
-                        child: Text(_hasGlasses ? '🕶️ Óculos (Equipado)' : '🕶️ Óculos (4 💎)'),
-                      ),
-                      ElevatedButton(
-                        onPressed: _goldApron || _diamantes < 6 ? null : () {
-                          setState(() { _diamantes -= 6; _goldApron = true; });
-                          _syncPietroLook();
-                          _saveProgress();
-                          setM(() {});
-                        },
-                        child: Text(_goldApron ? '🌟 Avental Dourado' : '🌟 Avental Ouro (6 💎)'),
-                      ),
-                    ],
+                  ElevatedButton(
+                    onPressed: () {
+                      setState(() => _shirtIndex = (_shirtIndex + 1) % _shirtColors.length);
+                      _syncPietroLook();
+                      _saveProgress();
+                      setM(() {});
+                    },
+                    child: const Text('Trocar Camisa (Grátis)'),
                   ),
-                  const Divider(height: 20),
-                  const Text('📦 Desbloquear Novos Produtos (Moedas 🪙)', style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    children: _products.where((p) => !p.unlocked).map((p) => ElevatedButton(
-                      onPressed: _moedasCents < p.unlockPriceCents ? null : () {
-                        setState(() {
-                          _moedasCents -= p.unlockPriceCents;
-                          p.unlocked = true;
-                          p.stock = 5;
-                        });
-                        _saveProgress();
-                        setM(() {});
-                        _falar('Novo produto desbloqueado: ${p.name}!');
-                      },
-                      child: Text('${p.emoji} ${p.name} (${fmtMoney(p.unlockPriceCents)})'),
-                    )).toList(),
+                  ElevatedButton(
+                    onPressed: _hasCap || _diamantes < 3 ? null : () {
+                      setState(() { _diamantes -= 3; _hasCap = true; });
+                      _syncPietroLook();
+                      _saveProgress();
+                      setM(() {});
+                    },
+                    child: Text(_hasCap ? '🧢 Boné (Equipado)' : '🧢 Boné (3 💎)'),
+                  ),
+                  ElevatedButton(
+                    onPressed: _hasGlasses || _diamantes < 4 ? null : () {
+                      setState(() { _diamantes -= 4; _hasGlasses = true; });
+                      _syncPietroLook();
+                      _saveProgress();
+                      setM(() {});
+                    },
+                    child: Text(_hasGlasses ? '🕶️ Óculos (Equipado)' : '🕶️ Óculos (4 💎)'),
+                  ),
+                  ElevatedButton(
+                    onPressed: _goldApron || _diamantes < 6 ? null : () {
+                      setState(() { _diamantes -= 6; _goldApron = true; });
+                      _syncPietroLook();
+                      _saveProgress();
+                      setM(() {});
+                    },
+                    child: Text(_goldApron ? '🌟 Avental Ouro' : '🌟 Avental Ouro (6 💎)'),
                   ),
                 ],
               ),
-            ),
+              const Divider(height: 18),
+              const Text('📦 Desbloquear Produtos (Moedas 🪙)', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF1B5E20))),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: _products.where((p) => !p.unlocked).map((p) => ElevatedButton(
+                  onPressed: _moedasCents < p.unlockPriceCents ? null : () {
+                    setState(() {
+                      _moedasCents -= p.unlockPriceCents;
+                      p.unlocked = true;
+                      p.stock = 5;
+                    });
+                    _saveProgress();
+                    setM(() {});
+                    _falar('Novo produto desbloqueado: ${p.name}!');
+                  },
+                  child: Text('${p.emoji} ${p.name} (${fmtMoney(p.unlockPriceCents)})'),
+                )).toList(),
+              ),
+            ],
           ),
-          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fechar'))],
         ),
       ),
     );
   }
 
   // ==========================================
-  // 3. CAIXA COMPLETO (CARRINHO MISTO, CENTAVOS, DESCONTO, PIX, DIVIDIDO, PARCELADO)
+  // 3. CAIXA COMPLETO (CARTOON 3D)
   // ==========================================
   void _openCashierModal() {
     final available = _products.where((p) => p.unlocked && p.stock > 0).toList();
     if (available.isEmpty) {
-      _falar('Sem estoque! Vá até a prateleira ou clique em Comprar.');
-      _showToast('Sem estoque! Clique em Comprar.');
+      _falar('Sem estoque! Vá até a prateleira ou clique em Loja.');
+      _showToast('Sem estoque! Clique em Loja / Estoque.');
       return;
     }
 
@@ -1137,15 +1145,13 @@ class _GameScreenState extends State<GameScreen> {
       items.add(OrderItem(p, 1 + _rng.nextInt(min(2, p.stock))));
     }
 
-    // Promoção / Desconto (30% de chance)
     int discountCents = 0;
     String discountLabel = '';
     if (_rng.nextDouble() < 0.30) {
-      discountCents = 200; // R$ 2,00 de desconto
+      discountCents = 200;
       discountLabel = 'Oferta: -R\$ 2,00';
     }
 
-    // Escolhe método de pagamento
     final methods = [PaymentMethod.dinheiro, PaymentMethod.pix, PaymentMethod.cartao, PaymentMethod.dividido, PaymentMethod.parcelado];
     var method = methods[_rng.nextInt(methods.length)];
     final rawTotal = items.fold(0, (s, i) => s + i.subtotal);
@@ -1206,9 +1212,8 @@ class _GameScreenState extends State<GameScreen> {
     if (discountLabel.isNotEmpty) feedback += '  |  🏷️ $discountLabel';
     bool isError = false;
 
-    showDialog(
+    showCartoonDialog(
       context: context,
-      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setM) {
           void finishSale(String okMsg) {
@@ -1240,151 +1245,166 @@ class _GameScreenState extends State<GameScreen> {
             }
           }
 
-          return AlertDialog(
-            backgroundColor: const Color(0xFFFFF8E1),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-              side: BorderSide(color: order.isVip ? Colors.amber : const Color(0xFF43A047), width: 3),
+          return CartoonDialog(
+            title: '${order.isVip ? "👑 VIP - " : "Caixa - "}${order.customerName}',
+            headerIcon: Icons.receipt_long,
+            borderColor: order.isVip ? const Color(0xFFFFB300) : const Color(0xFF52B800),
+            footer: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => setM(() => showHint = !showHint),
+                  child: const Text('💡 Dica', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0D47A1))),
+                ),
+                const Text('|', style: TextStyle(color: Colors.grey)),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancelar', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFC62828))),
+                ),
+              ],
             ),
-            title: Text(
-              '${order.isVip ? "👑 VIP — " : "🧾 Caixa — "}${order.customerName}',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-            ),
-            content: SizedBox(
-              width: 500,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _feedbackBox(feedback, isError),
-                    if (showHint)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(
-                          '💡 Rascunho: Total da compra = ${fmtMoney(order.total)}',
-                          style: const TextStyle(color: Colors.indigo, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    const SizedBox(height: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _cartoonInfoBox(feedback, isError),
+                if (showHint)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      '💡 Rascunho: Total da compra = ${fmtMoney(order.total)}',
+                      style: const TextStyle(color: Color(0xFF0D47A1), fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                const SizedBox(height: 10),
 
-                    // PIX
-                    if (order.method == PaymentMethod.pix) ...[
-                      Text('📱 Comprovante PIX recebido: ${fmtMoney(order.paidCashCents)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.teal)),
-                      const SizedBox(height: 10),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          OutlinedButton(
-                            onPressed: () {
-                              if (order.paidCashCents != order.total) {
-                                setM(() {
-                                  isError = false;
-                                  feedback = 'Boa! O cliente corrigiu e enviou ${fmtMoney(order.total)}!';
-                                  order = CustomerOrder(
-                                    customerName: order.customerName,
-                                    isVip: order.isVip,
-                                    items: order.items,
-                                    discountCents: order.discountCents,
-                                    discountLabel: order.discountLabel,
-                                    method: PaymentMethod.pix,
-                                    paidCashCents: order.total,
-                                  );
-                                });
-                                _falar('Boa observação! Agora o cliente enviou o valor certo.');
-                              } else {
-                                setM(() { _combo = 0; isError = true; feedback = 'Olhe bem! O Pix veio certinho!'; });
-                              }
-                            },
-                            child: const Text('Valor Errado'),
-                          ),
-                          const SizedBox(width: 10),
-                          FilledButton(
-                            onPressed: () {
-                              if (order.paidCashCents == order.total) {
-                                finishSale('Pix confirmado!');
-                              } else {
-                                setM(() { _combo = 0; isError = true; feedback = 'Atenção! O Pix veio ${fmtMoney(order.paidCashCents)}, mas o total é ${fmtMoney(order.total)}!'; });
-                                _falar('Atenção! O valor do Pix não bate com o total.');
-                              }
-                            },
-                            child: const Text('Confirmar Pix'),
-                          ),
-                        ],
+                // PIX
+                if (order.method == PaymentMethod.pix) ...[
+                  GlossyBanner(
+                    child: Text(
+                      '📱 Comprovante PIX recebido: ${fmtMoney(order.paidCashCents)}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: Color(0xFF0D47A1)),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      GlossyButton(
+                        label: 'Valor Errado',
+                        icon: Icons.close,
+                        isPrimary: false,
+                        onTap: () {
+                          if (order.paidCashCents != order.total) {
+                            setM(() {
+                              isError = false;
+                              feedback = 'Boa! O cliente corrigiu e enviou ${fmtMoney(order.total)}!';
+                              order = CustomerOrder(
+                                customerName: order.customerName,
+                                isVip: order.isVip,
+                                items: order.items,
+                                discountCents: order.discountCents,
+                                discountLabel: order.discountLabel,
+                                method: PaymentMethod.pix,
+                                paidCashCents: order.total,
+                              );
+                            });
+                            _falar('Boa observação! Agora o cliente enviou o valor certo.');
+                          } else {
+                            setM(() { _combo = 0; isError = true; feedback = 'Olhe bem! O Pix veio certinho!'; });
+                          }
+                        },
                       ),
-                    ] else ...[
-                      // DINHEIRO / CARTÃO / DIVIDIDO / PARCELADO (usa botões de notas e centavos)
-                      Text(
-                        order.method == PaymentMethod.dinheiro
-                            ? '💵 DINHEIRO — Recebido: ${fmtMoney(order.paidCashCents)} | Monte o TROCO:'
-                            : order.method == PaymentMethod.dividido
-                                ? '💵+💳 DIVIDIDO — Deu ${fmtMoney(order.paidCashCents)} em dinheiro. Quanto falta no cartão?'
-                                : order.method == PaymentMethod.parcelado
-                                    ? '💳 PARCELADO — ${order.installments}x sem juros. Valor de 1 PARCELA:'
-                                    : '💳 CARTÃO — Monte o valor TOTAL na maquininha:',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Valor montado: ${fmtMoney(mountedCents)}',
-                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.deepOrange),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        alignment: WrapAlignment.center,
-                        children: [5, 10, 25, 50, 100, 200, 500, 1000, 2000].map((v) {
-                          final label = v < 100 ? '+${v}¢' : '+R\$${v ~/ 100}';
-                          return ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                              backgroundColor: v < 100 ? Colors.amber.shade100 : Colors.green.shade50,
-                            ),
-                            onPressed: () => setM(() => mountedCents += v),
-                            child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
-                          );
-                        }).toList(),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          OutlinedButton(onPressed: () => setM(() => mountedCents = 0), child: const Text('Limpar')),
-                          const SizedBox(width: 10),
-                          FilledButton(
-                            onPressed: () {
-                              final target = order.method == PaymentMethod.dinheiro
-                                  ? order.expectedChange
-                                  : order.method == PaymentMethod.dividido
-                                      ? order.splitRemaining
-                                      : order.method == PaymentMethod.parcelado
-                                          ? order.installmentValue
-                                          : order.total;
-                              if (mountedCents == target) {
-                                finishSale('Conta certinha!');
-                              } else {
-                                setM(() {
-                                  _combo = 0;
-                                  isError = true;
-                                  feedback = 'Ops! Tente de novo. Use o botão Dica se precisar de ajuda!';
-                                });
-                                _falar('Ops! Esse valor não está certo. Tente calcular novamente!');
-                              }
-                            },
-                            child: const Text('Confirmar Valor'),
-                          ),
-                        ],
+                      const SizedBox(width: 14),
+                      GlossyButton(
+                        label: 'Confirmar Pix',
+                        icon: Icons.check,
+                        isPrimary: true,
+                        onTap: () {
+                          if (order.paidCashCents == order.total) {
+                            finishSale('Pix confirmado!');
+                          } else {
+                            setM(() { _combo = 0; isError = true; feedback = 'Atenção! O Pix veio ${fmtMoney(order.paidCashCents)}, mas o total é ${fmtMoney(order.total)}!'; });
+                            _falar('Atenção! O valor do Pix não bate com o total.');
+                          }
+                        },
                       ),
                     ],
-                  ],
-                ),
-              ),
+                  ),
+                ] else ...[
+                  // DINHEIRO / CARTÃO / DIVIDIDO / PARCELADO
+                  GlossyBanner(
+                    child: Column(
+                      children: [
+                        Text(
+                          order.method == PaymentMethod.dinheiro
+                              ? '💵 DINHEIRO — Recebido: ${fmtMoney(order.paidCashCents)} | Monte o TROCO:'
+                              : order.method == PaymentMethod.dividido
+                                  ? '💵+💳 DIVIDIDO — Deu ${fmtMoney(order.paidCashCents)}. Falta no cartão:'
+                                  : order.method == PaymentMethod.parcelado
+                                      ? '💳 PARCELADO — ${order.installments}x sem juros. Valor de 1 PARCELA:'
+                                      : '💳 CARTÃO — Monte o valor TOTAL na maquininha:',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF0D47A1)),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          fmtMoney(mountedCents),
+                          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF1B5E20)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.center,
+                    children: [5, 10, 25, 50, 100, 200, 500, 1000, 2000].map((v) {
+                      final label = v < 100 ? '+${v}¢' : '+R\$${v ~/ 100}';
+                      return _chipMoneyBtn(label, v < 100, () => setM(() => mountedCents += v));
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      GlossyButton(
+                        label: 'Limpar',
+                        icon: Icons.refresh,
+                        isPrimary: false,
+                        onTap: () => setM(() => mountedCents = 0),
+                      ),
+                      const SizedBox(width: 14),
+                      GlossyButton(
+                        label: 'Confirmar',
+                        icon: Icons.check,
+                        isPrimary: true,
+                        onTap: () {
+                          final target = order.method == PaymentMethod.dinheiro
+                              ? order.expectedChange
+                              : order.method == PaymentMethod.dividido
+                                  ? order.splitRemaining
+                                  : order.method == PaymentMethod.parcelado
+                                      ? order.installmentValue
+                                      : order.total;
+                          if (mountedCents == target) {
+                            finishSale('Conta certinha!');
+                          } else {
+                            setM(() {
+                              _combo = 0;
+                              isError = true;
+                              feedback = 'Ops! Tente de novo. Use o botão Dica se precisar de ajuda!';
+                            });
+                            _falar('Ops! Esse valor não está certo. Tente calcular novamente!');
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
-            actions: [
-              TextButton(onPressed: () => setM(() => showHint = !showHint), child: const Text('💡 Dica')),
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-            ],
           );
         },
       ),
@@ -1392,87 +1412,99 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   // ==========================================
-  // 4. FECHAMENTO DO DIA (EDUCAÇÃO FINANCEIRA)
+  // 4. FECHAMENTO DO DIA (CARTOON 3D)
   // ==========================================
   void _openEndOfDayModal() {
-    const contaLuzCents = 2500; // R$ 25,00
+    const contaLuzCents = 2500;
     final lucroReal = _faturamentoDiaCents - _custoDiaCents - contaLuzCents;
     _falar('Fim do expediente do dia $_dia! Vamos ver quanto a mercearia lucrou hoje.');
 
-    showDialog(
+    showCartoonDialog(
       context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFFFFF8E1),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Colors.deepOrange, width: 3)),
-        title: Text('🌙 Fechamento do Dia $_dia', style: const TextStyle(fontWeight: FontWeight.bold)),
-        content: Column(
+      builder: (ctx) => CartoonDialog(
+        title: 'Fechamento - Dia $_dia',
+        headerIcon: Icons.nights_stay,
+        borderColor: const Color(0xFFFF7043),
+        child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('💰 Total vendido hoje: ${fmtMoney(_faturamentoDiaCents)}', style: const TextStyle(fontSize: 16)),
-            Text('📦 Custo das mercadorias: -${fmtMoney(_custoDiaCents)}', style: const TextStyle(fontSize: 16, color: Colors.brown)),
-            const Text('💡 Conta de luz da loja: -R\$ 25,00', style: TextStyle(fontSize: 16, color: Colors.red)),
-            const Divider(height: 16),
-            Text(
-              '📈 Lucro Real do Dia: ${fmtMoney(lucroReal)}',
-              style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: lucroReal >= 0 ? Colors.green.shade800 : Colors.red),
+            _cartoonInfoBox(
+              '💰 Vendido hoje: ${fmtMoney(_faturamentoDiaCents)}\n📦 Custo dos produtos: -${fmtMoney(_custoDiaCents)}\n💡 Conta de luz: -R\$ 25,00',
+              false,
+            ),
+            const SizedBox(height: 10),
+            GlossyBanner(
+              child: Text(
+                '📈 Lucro Real do Dia: ${fmtMoney(lucroReal)}',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: lucroReal >= 0 ? const Color(0xFF1B5E20) : const Color(0xFFC62828)),
+              ),
+            ),
+            const SizedBox(height: 14),
+            GlossyButton(
+              label: 'Pagar Luz e Abrir Novo Dia',
+              icon: Icons.wb_sunny,
+              isPrimary: true,
+              onTap: () {
+                setState(() {
+                  _moedasCents = max(0, _moedasCents - contaLuzCents);
+                  _dia++;
+                  _clientesDia = 0;
+                  _faturamentoDiaCents = 0;
+                  _custoDiaCents = 0;
+                });
+                _saveProgress();
+                Navigator.pop(ctx);
+                _falar('Bom dia! Começando o dia $_dia no Mercadinho do Pietro!');
+              },
             ),
           ],
         ),
-        actions: [
-          FilledButton(
-            onPressed: () {
-              setState(() {
-                _moedasCents = max(0, _moedasCents - contaLuzCents);
-                _dia++;
-                _clientesDia = 0;
-                _faturamentoDiaCents = 0;
-                _custoDiaCents = 0;
-              });
-              _saveProgress();
-              Navigator.pop(ctx);
-              _falar('Bom dia! Começando o dia $_dia no Mercadinho do Pietro!');
-            },
-            child: const Text('Pagar Luz e Abrir Novo Dia ☀️'),
-          ),
-        ],
       ),
     );
   }
 
-  Widget _feedbackBox(String text, bool isError) {
+  Widget _cartoonInfoBox(String text, bool isError) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: isError ? Colors.red.shade50 : Colors.green.shade50,
-        borderRadius: BorderRadius.circular(10),
+        color: isError ? const Color(0xFFFFEBEE) : const Color(0xFFFFF3CC),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: isError ? const Color(0xFFEF9A9A) : const Color(0xFFFFE082), width: 1.5),
       ),
       child: Text(
         text,
         textAlign: TextAlign.center,
-        style: TextStyle(fontWeight: FontWeight.w600, color: isError ? Colors.red.shade900 : Colors.green.shade900),
+        style: TextStyle(
+          fontWeight: FontWeight.w800,
+          fontSize: 14,
+          color: isError ? const Color(0xFFB71C1C) : const Color(0xFF1A237E),
+        ),
       ),
+    );
+  }
+
+  Widget _chipMoneyBtn(String label, bool isCoin, VoidCallback onTap) {
+    return ElevatedButton(
+      style: ElevatedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        backgroundColor: isCoin ? const Color(0xFFFFF8E1) : const Color(0xFFE8F5E9),
+        foregroundColor: isCoin ? const Color(0xFFE65100) : const Color(0xFF1B5E20),
+        elevation: 3,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: isCoin ? const Color(0xFFFFB300) : const Color(0xFF66BB6A), width: 1.5),
+        ),
+      ),
+      onPressed: onTap,
+      child: Text(label, style: const TextStyle(fontWeight: FontWeight.w900)),
     );
   }
 
   void _showToast(String text) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(text, style: const TextStyle(fontWeight: FontWeight.bold)), duration: const Duration(seconds: 2), behavior: SnackBarBehavior.floating),
-    );
-  }
-
-  Widget _miniBox(String label, String val, Color c) {
-    return Column(
-      children: [
-        Text(label, style: const TextStyle(fontSize: 11, color: Colors.grey)),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(color: c.withAlpha(30), borderRadius: BorderRadius.circular(8), border: Border.all(color: c)),
-          child: Text(val, style: TextStyle(fontWeight: FontWeight.bold, color: c)),
-        ),
-      ],
     );
   }
 
@@ -1582,7 +1614,7 @@ class _GameScreenState extends State<GameScreen> {
           // D-PAD AZUL
           Positioned(bottom: 14, left: 18, child: _buildDpad()),
 
-          // BOTÕES COMPRAR E INTERAGIR (DINÂMICO POR ZONA)
+          // BOTÕES COMPRAR E INTERAGIR
           Positioned(
             bottom: 14,
             right: 18,
@@ -1724,4 +1756,253 @@ class _PietroAvatarPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+// ==========================================
+// COMPONENTES VISUAIS CARTOON 3D + ANIMAÇÕES
+// ==========================================
+Future<T?> showCartoonDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = false,
+}) {
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    barrierLabel: 'Dialog',
+    barrierColor: Colors.black.withAlpha(115),
+    transitionDuration: const Duration(milliseconds: 340),
+    pageBuilder: (ctx, anim1, anim2) => BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+      child: Center(child: Material(color: Colors.transparent, child: builder(ctx))),
+    ),
+    transitionBuilder: (ctx, anim, secondaryAnim, child) {
+      final scale = CurvedAnimation(parent: anim, curve: Curves.easeOutBack);
+      return FadeTransition(
+        opacity: anim,
+        child: ScaleTransition(scale: scale, child: child),
+      );
+    },
+  );
+}
+
+class CartoonDialog extends StatelessWidget {
+  final String title;
+  final IconData headerIcon;
+  final Color borderColor;
+  final Color headerColorTop;
+  final Color headerColorBottom;
+  final Widget child;
+  final Widget? footer;
+
+  const CartoonDialog({
+    super.key,
+    required this.title,
+    this.headerIcon = Icons.receipt_long,
+    this.borderColor = const Color(0xFF52B800),
+    this.headerColorTop = const Color(0xFF42A5F5),
+    this.headerColorBottom = const Color(0xFF0D47A1),
+    required this.child,
+    this.footer,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 540),
+      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(18, 34, 18, 12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF8DF),
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(color: borderColor, width: 5),
+              boxShadow: [
+                BoxShadow(
+                  color: borderColor.withAlpha(180),
+                  offset: const Offset(0, 6),
+                  blurRadius: 0,
+                ),
+                const BoxShadow(
+                  color: Color(0x66000000),
+                  offset: Offset(0, 14),
+                  blurRadius: 20,
+                ),
+              ],
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  child,
+                  if (footer != null) ...[
+                    const SizedBox(height: 8),
+                    footer!,
+                  ],
+                ],
+              ),
+            ),
+          ),
+          Positioned(
+            top: -24,
+            left: 22,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [headerColorTop, headerColorBottom],
+                ),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: const Color(0xFF90CAF9), width: 2.5),
+                boxShadow: const [
+                  BoxShadow(color: Color(0xFF0A2E6E), offset: Offset(0, 4), blurRadius: 0),
+                  BoxShadow(color: Color(0x44000000), offset: Offset(0, 8), blurRadius: 10),
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(headerIcon, color: Colors.white, size: 22),
+                  const SizedBox(width: 8),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 18,
+                      shadows: [
+                        Shadow(color: Color(0xAA000000), offset: Offset(0, 2), blurRadius: 3),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class GlossyBanner extends StatelessWidget {
+  final Widget child;
+  const GlossyBanner({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFB3E5FC), Color(0xFF64B5F6)],
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Colors.white.withAlpha(200), width: 2),
+        boxShadow: const [
+          BoxShadow(color: Color(0x330D47A1), offset: Offset(0, 4), blurRadius: 6),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+class GlossyButton extends StatefulWidget {
+  final String label;
+  final IconData icon;
+  final bool isPrimary;
+  final VoidCallback onTap;
+
+  const GlossyButton({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.isPrimary = true,
+  });
+
+  @override
+  State<GlossyButton> createState() => _GlossyButtonState();
+}
+
+class _GlossyButtonState extends State<GlossyButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final topColor = widget.isPrimary ? const Color(0xFF76E000) : const Color(0xFFFFFFFF);
+    final botColor = widget.isPrimary ? const Color(0xFF2E9E00) : const Color(0xFFE0E0E0);
+    final shadowColor = widget.isPrimary ? const Color(0xFF1B5E00) : const Color(0xFF9E9E9E);
+    final textColor = widget.isPrimary ? Colors.white : const Color(0xFFC62828);
+    final iconBg = widget.isPrimary ? const Color(0xFF2E9E00) : const Color(0xFFD32F2F);
+
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedScale(
+        scale: _pressed ? 0.93 : 1.0,
+        duration: const Duration(milliseconds: 90),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [topColor, botColor],
+            ),
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: Colors.white.withAlpha(220), width: 2),
+            boxShadow: [
+              BoxShadow(
+                color: shadowColor,
+                offset: Offset(0, _pressed ? 2 : 5),
+                blurRadius: 0,
+              ),
+              const BoxShadow(color: Color(0x33000000), offset: Offset(0, 8), blurRadius: 8),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: iconBg,
+                  border: Border.all(color: Colors.white, width: 2),
+                ),
+                child: Icon(widget.icon, color: Colors.white, size: 18),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                widget.label,
+                style: TextStyle(
+                  color: textColor,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 15,
+                  shadows: widget.isPrimary
+                      ? const [Shadow(color: Color(0x88000000), offset: Offset(0, 1.5), blurRadius: 2)]
+                      : null,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
