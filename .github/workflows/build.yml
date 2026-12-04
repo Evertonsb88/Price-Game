@@ -28,7 +28,7 @@ jobs:
         run: |
           flutter create mercadinho_pietro --org com.pietro --platforms android
           cd mercadinho_pietro
-          flutter pub add flame flame_audio flutter_tts
+          flutter pub add flame flame_audio flutter_tts shared_preferences
           cp ../main.dart lib/main.dart
           mkdir -p assets/images assets/audio
           cp -r ../assets/images/* assets/images/ || true
